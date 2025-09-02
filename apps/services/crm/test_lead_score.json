@@ -1,0 +1,44 @@
+{
+  "leadId": "lead-enterprise-tech-001",
+  "features": {
+    "frequency": {
+      "interactionCount": 18,
+      "daysSinceLastInteraction": 3,
+      "interactionTrend": "increasing"
+    },
+    "orderValue": {
+      "totalOrderValue": 125000,
+      "averageOrderValue": 25000,
+      "orderCount": 5,
+      "largestOrderValue": 45000,
+      "recentOrderTrend": "increasing"
+    },
+    "paymentTimeliness": {
+      "averagePaymentDays": 12,
+      "onTimePaymentRate": 95,
+      "latePaymentCount": 0,
+      "creditRating": "excellent"
+    },
+    "engagement": {
+      "emailOpenRate": 78,
+      "emailClickRate": 42,
+      "websiteVisits": 32,
+      "documentDownloads": 12,
+      "responseRate": 85,
+      "socialEngagement": 8
+    },
+    "demographic": {
+      "companySize": "enterprise",
+      "industry": "Technology",
+      "decisionMakerLevel": "c-level",
+      "budget": "enterprise"
+    },
+    "behavioral": {
+      "pageViewDepth": 22,
+      "sessionDuration": 35,
+      "featureUsage": 12,
+      "supportTickets": 1,
+      "referralCount": 2
+    }
+  }
+}

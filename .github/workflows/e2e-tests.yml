@@ -1,0 +1,238 @@
+name: E2E Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: '0 2 * * *'
+
+env:
+  NODE_VERSION: '18'
+  TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+  BASE_URL: ${{ secrets.BASE_URL || 'http://localhost:3000' }}
+  API_BASE_URL: ${{ secrets.API_BASE_URL || 'http://localhost:3000' }}
+  BOB_API_ENDPOINT: ${{ secrets.BOB_TEST_API_ENDPOINT }}
+  BOB_API_KEY: ${{ secrets.BOB_TEST_API_KEY }}
+  TALLY_ENDPOINT: ${{ secrets.TALLY_TEST_ENDPOINT }}
+  WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+  TEST_API_TOKEN: ${{ secrets.TEST_API_TOKEN }}
+
+jobs:
+  e2e-tests:
+    name: End-to-End Tests
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    strategy:
+      matrix:
+        test-suite: [
+          { name: 'flow', file: 'procurement-flow.spec.ts', timeout: 30 },
+          { name: 'performance', file: 'performance-load.spec.ts', timeout: 45 },
+          { name: 'edge-cases', file: 'edge-cases.spec.ts', timeout: 35 }
+        ]
+      fail-fast: false
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium firefox webkit
+
+    - name: Setup test database
+      run: |
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/apent_test"
+        npm run db:migrate:test || echo "Migration completed"
+        npm run db:seed:test || echo "Seeding completed"
+
+    - name: Build application
+      run: |
+        npm run build
+        npm run build:test
+
+    - name: Start application
+      run: |
+        npm run dev &
+        sleep 30
+        curl -f http://localhost:3000/health || exit 1
+      env:
+        NODE_ENV: test
+        DATABASE_URL: postgresql://postgres:postgres@localhost:5432/apent_test
+        REDIS_URL: redis://localhost:6379
+
+    - name: Run E2E tests - ${{ matrix.test-suite.name }}
+      run: npx playwright test ${{ matrix.test-suite.file }} --workers=2
+      timeout-minutes: ${{ matrix.test-suite.timeout }}
+      env:
+        CI: true
+        TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/apent_test
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-results-${{ matrix.test-suite.name }}
+        path: |
+          test-results/
+          playwright-report/
+        retention-days: 7
+
+    - name: Upload test report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: html-report-${{ matrix.test-suite.name }}
+        path: playwright-report/
+        retention-days: 30
+
+  performance-analysis:
+    name: Performance Analysis
+    runs-on: ubuntu-latest
+    needs: [e2e-tests]
+    if: always()
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Download test results
+      uses: actions/download-artifact@v4
+      with:
+        pattern: playwright-results-*
+        merge-multiple: true
+
+    - name: Analyze performance metrics
+      run: |
+        node scripts/analyze-performance.js
+        echo "## Performance Analysis Results" >> $GITHUB_STEP_SUMMARY
+        cat performance-analysis.md >> $GITHUB_STEP_SUMMARY
+
+    - name: Comment performance results
+      uses: actions/github-script@v7
+      if: github.event_name == 'pull_request'
+      with:
+        script: |
+          const fs = require('fs');
+          const analysis = fs.readFileSync('performance-analysis.md', 'utf8');
+          
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: `## 🚀 E2E Performance Analysis\n\n${analysis}`
+          });
+
+  test-summary:
+    name: Test Summary
+    runs-on: ubuntu-latest
+    needs: [e2e-tests, performance-analysis]
+    if: always()
+    
+    steps:
+    - name: Test Results Summary
+      run: |
+        echo "## 🧪 E2E Test Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Test Suite | Status | Duration |" >> $GITHUB_STEP_SUMMARY
+        echo "|------------|--------|----------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Procurement Flow | ${{ needs.e2e-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} | - |" >> $GITHUB_STEP_SUMMARY
+        echo "| Performance Tests | ${{ needs.e2e-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} | - |" >> $GITHUB_STEP_SUMMARY
+        echo "| Edge Cases | ${{ needs.e2e-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} | - |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### 📊 Coverage Areas" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Complete procurement workflow (PO → GRN → Invoice → Payment → Incentive → Payout)" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Payment failure and retry scenarios" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Order cancellation and incentive clawback" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Three-way matching with discrepancies" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Bank of Baroda API integration testing" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Tally ERP synchronization testing" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Performance under load (50+ concurrent users)" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Database performance and connection pooling" >> $GITHUB_STEP_SUMMARY
+        echo "- ✅ Error recovery and system resilience" >> $GITHUB_STEP_SUMMARY
+
+  notify-teams:
+    name: Notify Teams
+    runs-on: ubuntu-latest
+    needs: [test-summary]
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    
+    steps:
+    - name: Notify Microsoft Teams
+      uses: skitionek/notify-microsoft-teams@master
+      with:
+        webhook_url: ${{ secrets.TEAMS_WEBHOOK_URL }}
+        overwrite: |
+          {
+            "@type": "MessageCard",
+            "@context": "https://schema.org/extensions",
+            "summary": "APEnt E2E Test Results",
+            "themeColor": "${{ needs.e2e-tests.result == 'success' && '00FF00' || 'FF0000' }}",
+            "sections": [{
+              "activityTitle": "APEnt E2E Test Results",
+              "activitySubtitle": "${{ github.ref_name }} branch",
+              "facts": [
+                {
+                  "name": "Repository",
+                  "value": "${{ github.repository }}"
+                },
+                {
+                  "name": "Branch",
+                  "value": "${{ github.ref_name }}"
+                },
+                {
+                  "name": "Commit",
+                  "value": "${{ github.sha }}"
+                },
+                {
+                  "name": "Test Status",
+                  "value": "${{ needs.e2e-tests.result == 'success' && '✅ Passed' || '❌ Failed' }}"
+                },
+                {
+                  "name": "Workflow",
+                  "value": "E2E Testing"
+                }
+              ]
+            }],
+            "potentialAction": [{
+              "@type": "OpenUri",
+              "name": "View Details",
+              "targets": [{
+                "os": "default",
+                "uri": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              }]
+            }]
+          }

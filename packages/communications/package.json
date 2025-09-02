@@ -1,0 +1,53 @@
+{
+  "name": "@apent/communications",
+  "version": "1.0.0",
+  "description": "Unified communication service for WhatsApp, SMS, and Email delivery",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node src/index.ts",
+    "test": "jest",
+    "lint": "eslint src/**/*.ts",
+    "clean": "rimraf lib"
+  },
+  "dependencies": {
+    "@apent/common": "file:../common",
+    "@apent/shared": "file:../shared",
+    "axios": "^1.6.0",
+    "nodemailer": "^6.9.7",
+    "handlebars": "^4.7.8",
+    "twilio": "^4.19.0",
+    "uuid": "^9.0.1",
+    "joi": "^17.11.0",
+  "rate-limiter-flexible": "^7.2.0",
+    "bull": "^4.12.2",
+    "ioredis": "^5.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.8.0",
+    "@types/nodemailer": "^6.4.13",
+    "@types/handlebars": "^4.1.0",
+    "@types/uuid": "^9.0.5",
+    "@types/bull": "^4.10.0",
+    "typescript": "^5.2.0",
+    "ts-node": "^10.9.1",
+    "ts-jest": "^29.1.1",
+    "jest": "^29.7.0",
+    "@types/jest": "^29.5.5",
+    "eslint": "^8.50.0",
+    "rimraf": "^5.0.5"
+  },
+  "keywords": [
+    "whatsapp",
+    "sms",
+    "email",
+    "notifications",
+    "communications",
+    "gupshup",
+    "twilio"
+  ],
+  "author": "APEnt Team",
+  "license": "MIT"
+}
+

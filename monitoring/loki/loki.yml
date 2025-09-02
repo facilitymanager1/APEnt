@@ -1,0 +1,146 @@
+# Loki Configuration for APEnt
+# Centralized log aggregation with retention and performance optimization
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  grpc_server_max_recv_msg_size: 4194304
+  grpc_server_max_send_msg_size: 4194304
+
+common:
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2020-10-24
+      store: boltdb-shipper
+      object_store: filesystem
+      schema: v11
+      index:
+        prefix: index_
+        period: 24h
+
+ruler:
+  alertmanager_url: http://alertmanager:9093
+
+# Configure limits for APEnt workloads
+limits_config:
+  # Ingestion limits
+  ingestion_rate_mb: 50
+  ingestion_burst_size_mb: 100
+  max_streams_per_user: 10000
+  max_line_size: 2MB
+  
+  # Query limits
+  max_query_parallelism: 32
+  max_query_series: 10000
+  max_entries_limit_per_query: 5000
+  max_global_streams_per_user: 5000
+  
+  # Retention configuration
+  retention_period: 30d
+  
+  # Per-tenant stream limits for APEnt services
+  per_stream_rate_limit: 3MB
+  per_stream_rate_limit_burst: 15MB
+
+# Compactor for log retention and cleanup
+compactor:
+  working_directory: /loki/compactor
+  shared_store: filesystem
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+
+# Table manager for index lifecycle
+table_manager:
+  retention_deletes_enabled: true
+  retention_period: 30d
+
+# Analytics and usage statistics
+analytics:
+  reporting_enabled: false
+
+# Frontend configuration for query handling
+frontend:
+  max_outstanding_per_tenant: 100
+  compress_responses: true
+  downstream_url: http://127.0.0.1:3100
+
+# Querier configuration
+querier:
+  query_ingesters_within: 3h
+  query_timeout: 1m
+  tail_max_duration: 1h
+  extra_query_delay: 0s
+  max_concurrent: 10
+
+# Ingester configuration for log ingestion
+ingester:
+  wal:
+    enabled: true
+    dir: /loki/wal
+    checkpoint_duration: 5m
+    flush_on_shutdown: true
+  lifecycler:
+    address: 127.0.0.1
+    ring:
+      kvstore:
+        store: inmemory
+      replication_factor: 1
+    final_sleep: 0s
+  chunk_idle_period: 1h
+  max_chunk_age: 1h
+  chunk_block_size: 262144
+  chunk_target_size: 1048576
+  chunk_retain_period: 30s
+  max_transfer_retries: 0
+
+# Storage configuration
+storage_config:
+  boltdb_shipper:
+    active_index_directory: /loki/boltdb-shipper-active
+    cache_location: /loki/boltdb-shipper-cache
+    cache_ttl: 24h
+    shared_store: filesystem
+  filesystem:
+    directory: /loki/chunks
+
+# Chunk store configuration for performance
+chunk_store_config:
+  max_look_back_period: 168h
+  chunk_cache_config:
+    embedded_cache:
+      enabled: true
+      max_size_mb: 500
+
+# Tracing integration with Tempo
+tracing:
+  enabled: true
+
+# Memberlist for clustering (if using multiple instances)
+memberlist:
+  abort_if_cluster_join_fails: false
+  bind_port: 7946
+  join_members:
+    - loki-1:7946
+    - loki-2:7946

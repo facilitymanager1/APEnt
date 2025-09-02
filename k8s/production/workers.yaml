@@ -1,0 +1,303 @@
+# Tally Sync Service Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tally-sync-service
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: tally-sync-service
+    app.kubernetes.io/component: sync-agent
+    app.kubernetes.io/version: v1.0.0
+spec:
+  replicas: 1  # Typically only one instance needed for Tally sync
+  strategy:
+    type: Recreate  # Ensure only one instance runs at a time
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tally-sync-service
+      app.kubernetes.io/component: sync-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tally-sync-service
+        app.kubernetes.io/component: sync-agent
+        app.kubernetes.io/version: v1.0.0
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+      initContainers:
+      - name: wait-for-postgres
+        image: postgres:15-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until pg_isready -h postgres-primary-service -U apent_user -d apent; do
+            echo "Waiting for PostgreSQL to be ready..."
+            sleep 5
+          done
+        env:
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: apent-secrets
+              key: POSTGRES_PASSWORD
+      - name: wait-for-redis-queue
+        image: redis:7-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until redis-cli -h redis-queue-service ping; do
+            echo "Waiting for Redis Queue to be ready..."
+            sleep 2
+          done
+      containers:
+      - name: tally-sync-service
+        image: apent/tally-sync-service:v1.0.0  # Replace with your actual image
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3005
+          name: http
+          protocol: TCP
+        env:
+        - name: PORT
+          value: "3005"
+        - name: SERVICE_NAME
+          value: "tally-sync"
+        envFrom:
+        - configMapRef:
+            name: apent-config
+        - secretRef:
+            name: apent-secrets
+        volumeMounts:
+        - name: logs
+          mountPath: /usr/src/app/logs
+        - name: tally-data
+          mountPath: /usr/src/app/data
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 120
+          periodSeconds: 60
+          timeoutSeconds: 15
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "200m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+      volumes:
+      - name: logs
+        emptyDir: {}
+      - name: tally-data
+        persistentVolumeClaim:
+          claimName: tally-sync-data
+---
+# Tally Sync Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: tally-sync-service
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: tally-sync-service
+    app.kubernetes.io/component: sync-agent
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3005
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app.kubernetes.io/name: tally-sync-service
+    app.kubernetes.io/component: sync-agent
+---
+# Tally Sync Data PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tally-sync-data
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: tally-sync-service
+    app.kubernetes.io/component: sync-agent
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: gp2  # Adjust based on your cluster
+---
+# Worker Queue Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-queue
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: worker-queue
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/version: v1.0.0
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker-queue
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker-queue
+        app.kubernetes.io/component: worker
+        app.kubernetes.io/version: v1.0.0
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+      initContainers:
+      - name: wait-for-postgres
+        image: postgres:15-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until pg_isready -h postgres-primary-service -U apent_user -d apent; do
+            echo "Waiting for PostgreSQL to be ready..."
+            sleep 5
+          done
+        env:
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: apent-secrets
+              key: POSTGRES_PASSWORD
+      - name: wait-for-redis-queue
+        image: redis:7-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until redis-cli -h redis-queue-service ping; do
+            echo "Waiting for Redis Queue to be ready..."
+            sleep 2
+          done
+      containers:
+      - name: worker-queue
+        image: apent/worker-queue:v1.0.0  # Replace with your actual image
+        imagePullPolicy: Always
+        env:
+        - name: SERVICE_NAME
+          value: "worker-queue"
+        envFrom:
+        - configMapRef:
+            name: apent-config
+        - secretRef:
+            name: apent-secrets
+        volumeMounts:
+        - name: logs
+          mountPath: /usr/src/app/logs
+        livenessProbe:
+          exec:
+            command:
+            - node
+            - -e
+            - process.exit(0)
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - node
+            - -e
+            - process.exit(0)
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+      volumes:
+      - name: logs
+        emptyDir: {}
+---
+# Worker Queue HPA
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: worker-queue-hpa
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: worker-queue
+    app.kubernetes.io/component: worker
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker-queue
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 25
+        periodSeconds: 60

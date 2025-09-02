@@ -1,0 +1,10 @@
+{
+  "userId": "demo-user-001",
+  "transactionData": {
+    "entityName": "Demo Vendor Corp",
+    "amount": 50000,
+    "type": "PURCHASE_ORDER",
+    "date": "2025-08-08T07:10:00.000Z",
+    "description": "Office supplies procurement contract"
+  }
+}

@@ -1,0 +1,71 @@
+{
+    "folders": [
+        {
+            "name": "APEnt Root",
+            "path": "."
+        },
+        {
+            "name": "API Gateway",
+            "path": "./apps/api"
+        },
+        {
+            "name": "Procurement Service",
+            "path": "./apps/services/procurement"
+        },
+        {
+            "name": "Finance Service",
+            "path": "./apps/services/finance"
+        },
+        {
+            "name": "CRM Service",
+            "path": "./apps/services/crm"
+        },
+        {
+            "name": "Incentive Service",
+            "path": "./apps/services/incentive"
+        },
+        {
+            "name": "Audit Service",
+            "path": "./apps/services/audit"
+        },
+        {
+            "name": "Shared Package",
+            "path": "./packages/shared"
+        },
+        {
+            "name": "Auth Package",
+            "path": "./packages/auth"
+        },
+        {
+            "name": "Common Package",
+            "path": "./packages/common"
+        }
+    ],
+    "settings": {
+        "typescript.preferences.includePackageJsonAutoImports": "auto",
+        "typescript.suggest.autoImports": true,
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "eslint.workingDirectories": [
+            "./apps/api",
+            "./apps/services/procurement",
+            "./apps/services/finance",
+            "./apps/services/crm",
+            "./apps/services/incentive",
+            "./apps/services/audit",
+            "./packages/shared",
+            "./packages/auth",
+            "./packages/common"
+        ]
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.vscode-typescript-next",
+            "esbenp.prettier-vscode",
+            "dbaeumer.vscode-eslint",
+            "bradlc.vscode-tailwindcss",
+            "ms-vscode.vscode-json",
+            "ms-vscode-remote.remote-containers"
+        ]
+    }
+}

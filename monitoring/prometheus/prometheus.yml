@@ -1,0 +1,230 @@
+# Prometheus Configuration for APEnt
+# Monitors all microservices, databases, and infrastructure components
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'apent-production'
+    environment: 'production'
+
+rule_files:
+  - "alerts/*.yml"
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093
+
+scrape_configs:
+  # Prometheus itself
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+    scrape_interval: 30s
+
+  # APEnt API Gateway
+  - job_name: 'apent-api'
+    static_configs:
+      - targets: ['apent-api-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        regex: '([^:]+)'
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'apent_.*'
+        target_label: service
+        replacement: 'api-gateway'
+
+  # Finance Service
+  - job_name: 'finance-service'
+    static_configs:
+      - targets: ['finance-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'finance'
+
+  # Procurement Service
+  - job_name: 'procurement-service'
+    static_configs:
+      - targets: ['procurement-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'procurement'
+
+  # CRM Service
+  - job_name: 'crm-service'
+    static_configs:
+      - targets: ['crm-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'crm'
+
+  # Audit Service
+  - job_name: 'audit-service'
+    static_configs:
+      - targets: ['audit-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'audit'
+
+  # Tally Sync Service
+  - job_name: 'tally-sync-service'
+    static_configs:
+      - targets: ['tally-sync-service:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 30s  # Longer interval for sync service
+    scrape_timeout: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'tally-sync'
+
+  # Worker Queue
+  - job_name: 'worker-queue'
+    static_configs:
+      - targets: ['worker-queue:9090']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'worker-queue'
+
+  # PostgreSQL Primary
+  - job_name: 'postgres-primary'
+    static_configs:
+      - targets: ['postgres-primary-service:9187']
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'postgres-primary'
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'postgresql'
+      - source_labels: [__address__]
+        target_label: role
+        replacement: 'primary'
+
+  # PostgreSQL Replica
+  - job_name: 'postgres-replica'
+    static_configs:
+      - targets: ['postgres-replica-service:9187']
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'postgres-replica'
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'postgresql'
+      - source_labels: [__address__]
+        target_label: role
+        replacement: 'replica'
+
+  # Redis Cache
+  - job_name: 'redis-cache'
+    static_configs:
+      - targets: ['redis-service:9121']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'redis'
+      - source_labels: [__address__]
+        target_label: role
+        replacement: 'cache'
+
+  # Redis Queue
+  - job_name: 'redis-queue'
+    static_configs:
+      - targets: ['redis-queue-service:9121']
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: 'redis'
+      - source_labels: [__address__]
+        target_label: role
+        replacement: 'queue'
+
+  # Node Exporter for system metrics
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+    scrape_interval: 30s
+
+  # cAdvisor for container metrics
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+    metrics_path: '/metrics'
+    scrape_interval: 30s
+
+  # Kubernetes API Server (if running on K8s)
+  - job_name: 'kubernetes-apiservers'
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+            - default
+    scheme: https
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+      insecure_skip_verify: true
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+        action: keep
+        regex: default;kubernetes;https
+
+  # Kubernetes Pods (if running on K8s)
+  - job_name: 'kubernetes-pods'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - apent-production
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: true
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+      - source_labels: [__meta_kubernetes_namespace]
+        action: replace
+        target_label: kubernetes_namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        action: replace
+        target_label: kubernetes_pod_name

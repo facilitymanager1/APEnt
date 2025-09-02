@@ -1,0 +1,306 @@
+# PostgreSQL Custom Queries for APEnt Monitoring
+# Extended metrics for business-specific monitoring
+
+pg_stat_activity:
+  query: |
+    SELECT 
+      pg_database.datname,
+      tmp.state,
+      COALESCE(count,0) as count,
+      COALESCE(max_tx_duration,0) as max_tx_duration
+    FROM 
+      (
+        VALUES ('active'),
+               ('idle'),
+               ('idle in transaction'),
+               ('idle in transaction (aborted)'),
+               ('fastpath function call'),
+               ('disabled')
+      ) AS tmp(state) CROSS JOIN pg_database
+    LEFT JOIN (
+      SELECT 
+        datname,
+        state,
+        count(*) as count,
+        MAX(EXTRACT(EPOCH FROM now() - xact_start))::float as max_tx_duration
+      FROM pg_stat_activity 
+      WHERE backend_type = 'client backend'
+      GROUP BY datname, state
+    ) AS tmp2 ON tmp.state = tmp2.state AND pg_database.datname = tmp2.datname
+    WHERE pg_database.datallowconn = 't'
+  metrics:
+    - datname:
+        usage: "LABEL"
+        description: "Database name"
+    - state:
+        usage: "LABEL"
+        description: "Connection state"
+    - count:
+        usage: "GAUGE"
+        description: "Number of connections in this state"
+    - max_tx_duration:
+        usage: "GAUGE"
+        description: "Maximum transaction duration in seconds"
+
+pg_stat_replication:
+  query: |
+    SELECT 
+      client_addr,
+      client_hostname,
+      client_port,
+      state,
+      sent_lsn,
+      write_lsn,
+      flush_lsn,
+      replay_lsn,
+      write_lag,
+      flush_lag,
+      replay_lag,
+      sync_state,
+      sync_priority,
+      application_name,
+      EXTRACT(EPOCH FROM (pg_current_wal_lsn() - sent_lsn)) / 1024 / 1024 AS lag_mb
+    FROM pg_stat_replication
+  metrics:
+    - client_addr:
+        usage: "LABEL"
+        description: "IP address of the standby server"
+    - client_hostname:
+        usage: "LABEL"
+        description: "Host name of the standby server"
+    - application_name:
+        usage: "LABEL"
+        description: "Application name of the standby server"
+    - state:
+        usage: "LABEL"
+        description: "Current WAL sender state"
+    - sync_state:
+        usage: "LABEL"
+        description: "Synchronous state of this standby server"
+    - lag_mb:
+        usage: "GAUGE"
+        description: "Replication lag in MB"
+
+pg_locks:
+  query: |
+    SELECT 
+      pg_database.datname,
+      tmp.mode,
+      COALESCE(count,0) as count
+    FROM
+      (
+        VALUES ('AccessShareLock'),
+               ('RowShareLock'),
+               ('RowExclusiveLock'),
+               ('ShareUpdateExclusiveLock'),
+               ('ShareLock'),
+               ('ShareRowExclusiveLock'),
+               ('ExclusiveLock'),
+               ('AccessExclusiveLock'),
+               ('SIReadLock')
+      ) AS tmp(mode) CROSS JOIN pg_database
+    LEFT JOIN (
+      SELECT 
+        database, 
+        mode, 
+        count(*) as count
+      FROM pg_locks l
+      LEFT JOIN pg_database d ON l.database = d.oid
+      WHERE l.database IS NOT NULL
+      GROUP BY database, mode
+    ) AS tmp2 ON tmp.mode = tmp2.mode and pg_database.oid = tmp2.database
+    WHERE pg_database.datallowconn = 't'
+  metrics:
+    - datname:
+        usage: "LABEL"
+        description: "Database name"
+    - mode:
+        usage: "LABEL"
+        description: "Lock mode"
+    - count:
+        usage: "GAUGE"
+        description: "Number of locks"
+
+pg_stat_user_tables:
+  query: |
+    SELECT 
+      current_database() as datname,
+      schemaname,
+      relname,
+      seq_scan,
+      seq_tup_read,
+      idx_scan,
+      idx_tup_fetch,
+      n_tup_ins,
+      n_tup_upd,
+      n_tup_del,
+      n_tup_hot_upd,
+      n_live_tup,
+      n_dead_tup,
+      n_mod_since_analyze,
+      COALESCE(last_vacuum, '1970-01-01Z') as last_vacuum,
+      COALESCE(last_autovacuum, '1970-01-01Z') as last_autovacuum,
+      COALESCE(last_analyze, '1970-01-01Z') as last_analyze,
+      COALESCE(last_autoanalyze, '1970-01-01Z') as last_autoanalyze,
+      vacuum_count,
+      autovacuum_count,
+      analyze_count,
+      autoanalyze_count
+    FROM pg_stat_user_tables
+  metrics:
+    - datname:
+        usage: "LABEL"
+        description: "Database name"
+    - schemaname:
+        usage: "LABEL"
+        description: "Schema name"
+    - relname:
+        usage: "LABEL"
+        description: "Table name"
+    - seq_scan:
+        usage: "COUNTER"
+        description: "Number of sequential scans initiated on this table"
+    - seq_tup_read:
+        usage: "COUNTER"
+        description: "Number of live rows fetched by sequential scans"
+    - idx_scan:
+        usage: "COUNTER"
+        description: "Number of index scans initiated on this table"
+    - idx_tup_fetch:
+        usage: "COUNTER"
+        description: "Number of live rows fetched by index scans"
+    - n_tup_ins:
+        usage: "COUNTER"
+        description: "Number of rows inserted"
+    - n_tup_upd:
+        usage: "COUNTER"
+        description: "Number of rows updated"
+    - n_tup_del:
+        usage: "COUNTER"
+        description: "Number of rows deleted"
+    - n_live_tup:
+        usage: "GAUGE"
+        description: "Estimated number of live rows"
+    - n_dead_tup:
+        usage: "GAUGE"
+        description: "Estimated number of dead rows"
+
+pg_business_metrics:
+  query: |
+    SELECT 
+      'transactions' as metric_type,
+      COUNT(*) as total_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour') as hourly_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day') as daily_count,
+      COALESCE(SUM(amount), 0) as total_amount,
+      COALESCE(SUM(amount) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour'), 0) as hourly_amount
+    FROM transactions
+    WHERE created_at >= NOW() - INTERVAL '7 days'
+    
+    UNION ALL
+    
+    SELECT 
+      'invoices' as metric_type,
+      COUNT(*) as total_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour') as hourly_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day') as daily_count,
+      COALESCE(SUM(total_amount), 0) as total_amount,
+      COALESCE(SUM(total_amount) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour'), 0) as hourly_amount
+    FROM invoices
+    WHERE created_at >= NOW() - INTERVAL '7 days'
+    
+    UNION ALL
+    
+    SELECT 
+      'payments' as metric_type,
+      COUNT(*) as total_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour') as hourly_count,
+      COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '1 day') as daily_count,
+      COALESCE(SUM(amount), 0) as total_amount,
+      COALESCE(SUM(amount) FILTER (WHERE created_at >= NOW() - INTERVAL '1 hour'), 0) as hourly_amount
+    FROM payments
+    WHERE created_at >= NOW() - INTERVAL '7 days'
+  metrics:
+    - metric_type:
+        usage: "LABEL"
+        description: "Business metric type"
+    - total_count:
+        usage: "GAUGE"
+        description: "Total count in the last 7 days"
+    - hourly_count:
+        usage: "GAUGE"
+        description: "Count in the last hour"
+    - daily_count:
+        usage: "GAUGE"
+        description: "Count in the last day"
+    - total_amount:
+        usage: "GAUGE"
+        description: "Total amount in the last 7 days"
+    - hourly_amount:
+        usage: "GAUGE"
+        description: "Amount in the last hour"
+
+pg_compliance_metrics:
+  query: |
+    SELECT 
+      'gst_returns' as compliance_type,
+      status,
+      COUNT(*) as count,
+      COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day') as recent_count
+    FROM gst_returns 
+    WHERE created_at >= NOW() - INTERVAL '30 days'
+    GROUP BY status
+    
+    UNION ALL
+    
+    SELECT 
+      'tds_calculations' as compliance_type,
+      CASE 
+        WHEN is_verified THEN 'verified'
+        ELSE 'pending'
+      END as status,
+      COUNT(*) as count,
+      COUNT(*) FILTER (WHERE updated_at >= NOW() - INTERVAL '1 day') as recent_count
+    FROM tds_calculations
+    WHERE created_at >= NOW() - INTERVAL '30 days'
+    GROUP BY is_verified
+  metrics:
+    - compliance_type:
+        usage: "LABEL"
+        description: "Type of compliance metric"
+    - status:
+        usage: "LABEL"
+        description: "Status of the compliance item"
+    - count:
+        usage: "GAUGE"
+        description: "Total count in the last 30 days"
+    - recent_count:
+        usage: "GAUGE"
+        description: "Count in the last day"
+
+pg_tally_sync_metrics:
+  query: |
+    SELECT 
+      sync_type,
+      status,
+      COUNT(*) as count,
+      MAX(EXTRACT(EPOCH FROM (NOW() - last_sync_at))) as max_lag_seconds,
+      AVG(EXTRACT(EPOCH FROM (NOW() - last_sync_at))) as avg_lag_seconds
+    FROM tally_sync_status
+    GROUP BY sync_type, status
+  metrics:
+    - sync_type:
+        usage: "LABEL"
+        description: "Type of Tally synchronization"
+    - status:
+        usage: "LABEL"
+        description: "Synchronization status"
+    - count:
+        usage: "GAUGE"
+        description: "Number of sync operations"
+    - max_lag_seconds:
+        usage: "GAUGE"
+        description: "Maximum sync lag in seconds"
+    - avg_lag_seconds:
+        usage: "GAUGE"
+        description: "Average sync lag in seconds"

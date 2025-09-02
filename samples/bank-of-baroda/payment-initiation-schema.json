@@ -1,0 +1,285 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Bank of Baroda Payment Initiation Request",
+  "type": "object",
+  "required": [
+    "request_id",
+    "client_id", 
+    "amount",
+    "currency",
+    "payment_method",
+    "beneficiary",
+    "remitter",
+    "purpose"
+  ],
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_-]{8,32}$",
+      "description": "Unique request identifier for idempotency",
+      "example": "PAY_20250204_001234"
+    },
+    "client_id": {
+      "type": "string",
+      "description": "Client ID provided by Bank of Baroda",
+      "example": "APENT_CORP_001"
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 50000000,
+      "description": "Payment amount in INR",
+      "example": 125000.00
+    },
+    "currency": {
+      "type": "string",
+      "enum": ["INR"],
+      "description": "Currency code",
+      "example": "INR"
+    },
+    "payment_method": {
+      "type": "string",
+      "enum": ["RTGS", "NEFT", "IMPS"],
+      "description": "Payment method",
+      "example": "NEFT"
+    },
+    "beneficiary": {
+      "type": "object",
+      "required": ["account_number", "account_name", "ifsc_code", "bank_name"],
+      "properties": {
+        "account_number": {
+          "type": "string",
+          "pattern": "^[0-9]{9,18}$",
+          "description": "Beneficiary account number",
+          "example": "1234567890123456"
+        },
+        "account_name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Account holder name",
+          "example": "Acme Suppliers Pvt Ltd"
+        },
+        "ifsc_code": {
+          "type": "string",
+          "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+          "description": "IFSC code of beneficiary bank",
+          "example": "ICIC0000123"
+        },
+        "bank_name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Beneficiary bank name",
+          "example": "ICICI Bank Ltd"
+        },
+        "branch_name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Branch name (optional)",
+          "example": "Mumbai Main Branch"
+        },
+        "address": {
+          "type": "object",
+          "properties": {
+            "address_line_1": {
+              "type": "string",
+              "maxLength": 100,
+              "example": "123 Business District"
+            },
+            "address_line_2": {
+              "type": "string", 
+              "maxLength": 100,
+              "example": "Near Tech Park"
+            },
+            "city": {
+              "type": "string",
+              "maxLength": 50,
+              "example": "Mumbai"
+            },
+            "state": {
+              "type": "string",
+              "maxLength": 50,
+              "example": "Maharashtra"
+            },
+            "pincode": {
+              "type": "string",
+              "pattern": "^[0-9]{6}$",
+              "example": "400001"
+            }
+          }
+        }
+      }
+    },
+    "remitter": {
+      "type": "object",
+      "required": ["account_number", "account_name"],
+      "properties": {
+        "account_number": {
+          "type": "string",
+          "pattern": "^[0-9]{9,18}$",
+          "description": "Remitter account number",
+          "example": "9876543210987654"
+        },
+        "account_name": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Remitter account name",
+          "example": "APEnt Technologies Pvt Ltd"
+        },
+        "ifsc_code": {
+          "type": "string",
+          "pattern": "^[A-Z]{4}0[A-Z0-9]{6}$",
+          "description": "IFSC code of remitter bank",
+          "example": "BARB0CORPOR"
+        }
+      }
+    },
+    "purpose": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Payment purpose/narration",
+      "example": "Vendor Payment for PO#456 - Software Development Services"
+    },
+    "reference_number": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "Internal reference number",
+      "example": "PO-456-INV-789"
+    },
+    "payment_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Scheduled payment date (YYYY-MM-DD)",
+      "example": "2025-02-04"
+    },
+    "approval": {
+      "type": "object",
+      "properties": {
+        "initiated_by": {
+          "type": "string",
+          "description": "User ID who initiated the payment",
+          "example": "user_finance_001"
+        },
+        "approved_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of approver user IDs",
+          "example": ["user_manager_001", "user_cfo_001"]
+        },
+        "approval_level": {
+          "type": "string",
+          "enum": ["SINGLE", "DUAL", "MULTI"],
+          "description": "Required approval level",
+          "example": "DUAL"
+        },
+        "otp_verified": {
+          "type": "boolean",
+          "description": "Whether OTP verification was completed",
+          "example": true
+        },
+        "digital_signature": {
+          "type": "string",
+          "description": "Digital signature hash for approval",
+          "example": "a1b2c3d4e5f6..."
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "po_id": {
+          "type": "integer",
+          "description": "Purchase Order ID",
+          "example": 456
+        },
+        "invoice_id": {
+          "type": "integer", 
+          "description": "Invoice ID",
+          "example": 789
+        },
+        "vendor_id": {
+          "type": "integer",
+          "description": "Vendor ID",
+          "example": 123
+        },
+        "cost_center": {
+          "type": "string",
+          "description": "Cost center code",
+          "example": "CC_IT_001"
+        },
+        "tax_deduction": {
+          "type": "object",
+          "properties": {
+            "tds_rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "example": 10.0
+            },
+            "tds_amount": {
+              "type": "number",
+              "minimum": 0,
+              "example": 12500.00
+            },
+            "pan_number": {
+              "type": "string",
+              "pattern": "^[A-Z]{5}[0-9]{4}[A-Z]{1}$",
+              "example": "ABCDE1234F"
+            }
+          }
+        }
+      }
+    },
+    "notification_settings": {
+      "type": "object",
+      "properties": {
+        "email_notifications": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "email"
+          },
+          "description": "Email addresses for notifications",
+          "example": ["finance@apent.com", "vendor@acme.com"]
+        },
+        "sms_notifications": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\+91[0-9]{10}$"
+          },
+          "description": "Phone numbers for SMS notifications",
+          "example": ["+919876543210"]
+        },
+        "webhook_url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Webhook URL for status updates",
+          "example": "https://api.apent.com/webhooks/bob-payment-status"
+        }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "properties": {
+        "regulatory_approval": {
+          "type": "boolean",
+          "description": "Whether regulatory approval is required",
+          "example": false
+        },
+        "forex_approval": {
+          "type": "boolean",
+          "description": "Whether forex approval is required",
+          "example": false
+        },
+        "reporting_code": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Regulatory reporting code",
+          "example": "S0001"
+        }
+      }
+    }
+  }
+}

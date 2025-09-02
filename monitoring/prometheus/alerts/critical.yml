@@ -1,0 +1,294 @@
+# APEnt Service Critical Alerts
+# Alert rules for critical failures and performance degradation
+
+groups:
+  - name: apent.critical
+    rules:
+      # Service Availability Alerts
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "Service {{ $labels.job }} has been down for more than 1 minute."
+          runbook_url: "https://wiki.apent.com/runbooks/service-down"
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(apent_http_requests_total{status=~"5.."}[5m]) /
+            rate(apent_http_requests_total[5m])
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+          category: errors
+        annotations:
+          summary: "High error rate on service {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} on service {{ $labels.service }} for the last 5 minutes."
+          runbook_url: "https://wiki.apent.com/runbooks/high-error-rate"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, 
+            rate(apent_http_request_duration_seconds_bucket[5m])
+          ) > 2
+        for: 3m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "High latency on service {{ $labels.service }}"
+          description: "95th percentile latency is {{ $value }}s on service {{ $labels.service }}."
+          runbook_url: "https://wiki.apent.com/runbooks/high-latency"
+
+      - alert: CriticalLatency
+        expr: |
+          histogram_quantile(0.95, 
+            rate(apent_http_request_duration_seconds_bucket[5m])
+          ) > 5
+        for: 1m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "Critical latency on service {{ $labels.service }}"
+          description: "95th percentile latency is {{ $value }}s on service {{ $labels.service }}. Immediate attention required."
+          runbook_url: "https://wiki.apent.com/runbooks/critical-latency"
+
+  - name: apent.database
+    rules:
+      # Database Connection Alerts
+      - alert: DatabaseConnectionsHigh
+        expr: |
+          (
+            pg_stat_activity_count / 
+            pg_settings_max_connections
+          ) * 100 > 80
+        for: 2m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "High database connections on {{ $labels.instance }}"
+          description: "Database connections are {{ $value | humanizePercentage }} of max connections."
+          runbook_url: "https://wiki.apent.com/runbooks/db-connections-high"
+
+      - alert: DatabaseConnectionsCritical
+        expr: |
+          (
+            pg_stat_activity_count / 
+            pg_settings_max_connections
+          ) * 100 > 95
+        for: 30s
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Critical database connections on {{ $labels.instance }}"
+          description: "Database connections are {{ $value | humanizePercentage }} of max connections. Service may become unavailable."
+          runbook_url: "https://wiki.apent.com/runbooks/db-connections-critical"
+
+      - alert: PostgreSQLReplicationLag
+        expr: |
+          (
+            pg_stat_replication_pg_wal_lsn_diff{application_name="replica"} > 50000000
+          )
+        for: 1m
+        labels:
+          severity: warning
+          category: replication
+        annotations:
+          summary: "PostgreSQL replication lag is high"
+          description: "Replication lag is {{ $value | humanizeBytes }} behind primary."
+          runbook_url: "https://wiki.apent.com/runbooks/postgres-replication-lag"
+
+      - alert: PostgreSQLReplicationDown
+        expr: |
+          pg_stat_replication_pg_wal_lsn_diff{application_name="replica"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          category: replication
+        annotations:
+          summary: "PostgreSQL replication is not working"
+          description: "No replication activity detected. Replica may be down or disconnected."
+          runbook_url: "https://wiki.apent.com/runbooks/postgres-replication-down"
+
+  - name: apent.queue
+    rules:
+      # Queue Depth Alerts
+      - alert: QueueDepthHigh
+        expr: apent_queue_depth > 1000
+        for: 2m
+        labels:
+          severity: warning
+          category: queue
+        annotations:
+          summary: "High queue depth in {{ $labels.queue_name }}"
+          description: "Queue depth is {{ $value }} messages. Processing may be lagging."
+          runbook_url: "https://wiki.apent.com/runbooks/queue-depth-high"
+
+      - alert: QueueDepthCritical
+        expr: apent_queue_depth > 5000
+        for: 1m
+        labels:
+          severity: critical
+          category: queue
+        annotations:
+          summary: "Critical queue depth in {{ $labels.queue_name }}"
+          description: "Queue depth is {{ $value }} messages. System may be overwhelmed."
+          runbook_url: "https://wiki.apent.com/runbooks/queue-depth-critical"
+
+      - alert: QueueProcessingStalled
+        expr: |
+          rate(apent_queue_processed_total[10m]) == 0 and 
+          apent_queue_depth > 0
+        for: 5m
+        labels:
+          severity: critical
+          category: queue
+        annotations:
+          summary: "Queue processing stalled in {{ $labels.queue_name }}"
+          description: "No messages processed in the last 10 minutes but queue has {{ $labels.apent_queue_depth }} pending messages."
+          runbook_url: "https://wiki.apent.com/runbooks/queue-stalled"
+
+  - name: apent.tally_sync
+    rules:
+      # Tally Sync Specific Alerts
+      - alert: TallySyncLagHigh
+        expr: apent_tally_sync_lag_seconds > 3600
+        for: 5m
+        labels:
+          severity: warning
+          category: integration
+        annotations:
+          summary: "Tally sync lag is high"
+          description: "Tally sync is {{ $value | humanizeDuration }} behind. Data consistency may be affected."
+          runbook_url: "https://wiki.apent.com/runbooks/tally-sync-lag"
+
+      - alert: TallySyncLagCritical
+        expr: apent_tally_sync_lag_seconds > 7200
+        for: 2m
+        labels:
+          severity: critical
+          category: integration
+        annotations:
+          summary: "Tally sync lag is critical"
+          description: "Tally sync is {{ $value | humanizeDuration }} behind. Business operations may be impacted."
+          runbook_url: "https://wiki.apent.com/runbooks/tally-sync-critical"
+
+      - alert: TallySyncFailure
+        expr: |
+          increase(apent_tally_sync_errors_total[30m]) > 10
+        for: 2m
+        labels:
+          severity: critical
+          category: integration
+        annotations:
+          summary: "Multiple Tally sync failures detected"
+          description: "{{ $value }} sync errors in the last 30 minutes. Integration may be broken."
+          runbook_url: "https://wiki.apent.com/runbooks/tally-sync-failures"
+
+  - name: apent.infrastructure
+    rules:
+      # Infrastructure Alerts
+      - alert: HighCPUUsage
+        expr: |
+          100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | humanizePercentage }} on instance {{ $labels.instance }}."
+          runbook_url: "https://wiki.apent.com/runbooks/high-cpu"
+
+      - alert: HighMemoryUsage
+        expr: |
+          (
+            (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / 
+            node_memory_MemTotal_bytes
+          ) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value | humanizePercentage }} on instance {{ $labels.instance }}."
+          runbook_url: "https://wiki.apent.com/runbooks/high-memory"
+
+      - alert: DiskSpaceLow
+        expr: |
+          (
+            (node_filesystem_size_bytes - node_filesystem_free_bytes) / 
+            node_filesystem_size_bytes
+          ) * 100 > 85
+        for: 2m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Low disk space on {{ $labels.instance }}"
+          description: "Disk usage is {{ $value | humanizePercentage }} on {{ $labels.mountpoint }}."
+          runbook_url: "https://wiki.apent.com/runbooks/low-disk-space"
+
+      - alert: DiskSpaceCritical
+        expr: |
+          (
+            (node_filesystem_size_bytes - node_filesystem_free_bytes) / 
+            node_filesystem_size_bytes
+          ) * 100 > 95
+        for: 1m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Critical disk space on {{ $labels.instance }}"
+          description: "Disk usage is {{ $value | humanizePercentage }} on {{ $labels.mountpoint }}. Immediate action required."
+          runbook_url: "https://wiki.apent.com/runbooks/critical-disk-space"
+
+  - name: apent.business_critical
+    rules:
+      # Business Critical Alerts
+      - alert: PaymentGatewayDown
+        expr: |
+          up{job="finance-service"} == 0 or
+          rate(apent_payment_errors_total[5m]) > 0.1
+        for: 30s
+        labels:
+          severity: critical
+          category: business_critical
+        annotations:
+          summary: "Payment gateway issues detected"
+          description: "Payment processing may be affected. Immediate attention required."
+          runbook_url: "https://wiki.apent.com/runbooks/payment-gateway-down"
+
+      - alert: GSTComplianceFailure
+        expr: |
+          increase(apent_gst_compliance_errors_total[1h]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: compliance
+        annotations:
+          summary: "GST compliance failure detected"
+          description: "GST compliance processing has failed. Regulatory issues may arise."
+          runbook_url: "https://wiki.apent.com/runbooks/gst-compliance-failure"
+
+      - alert: TDSCalculationError
+        expr: |
+          increase(apent_tds_calculation_errors_total[1h]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          category: compliance
+        annotations:
+          summary: "TDS calculation error detected"
+          description: "TDS calculation has failed. Tax compliance may be affected."
+          runbook_url: "https://wiki.apent.com/runbooks/tds-calculation-error"

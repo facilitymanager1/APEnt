@@ -1,0 +1,68 @@
+# Multi-stage build for COI Service
+FROM node:18-alpine AS base
+
+# Install security updates
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S coi -u 1001
+
+# Copy package files for dependency installation
+COPY package*.json ./
+COPY apps/services/coi/package*.json ./apps/services/coi/
+COPY packages/*/package*.json ./packages/*/
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy source code
+COPY . .
+
+# Build the COI service
+RUN npm run build -w apps/services/coi
+
+# Production stage
+FROM node:18-alpine AS production
+
+# Install security updates
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S coi -u 1001
+
+# Copy built application
+COPY --from=base --chown=coi:nodejs /usr/src/app/node_modules ./node_modules
+COPY --from=base --chown=coi:nodejs /usr/src/app/apps/services/coi/dist ./apps/services/coi/dist
+COPY --from=base --chown=coi:nodejs /usr/src/app/apps/services/coi/package*.json ./apps/services/coi/
+COPY --from=base --chown=coi:nodejs /usr/src/app/package*.json ./
+
+# Environment variables
+ENV NODE_ENV=production \
+    NODE_OPTIONS="--max-old-space-size=512" \
+    PORT=3002
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:$PORT/health || exit 1
+
+# Switch to non-root user
+USER coi
+
+# Expose port
+EXPOSE 3002
+
+# Start application
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "apps/services/coi/dist/app.js"]

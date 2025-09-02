@@ -1,0 +1,13 @@
+{
+  "userId": "demo-user-001",
+  "userRole": "manager",
+  "declaration": {
+    "declarationType": "FINANCIAL_INTEREST",
+    "entityName": "Demo Vendor Corp",
+    "entityType": "VENDOR",
+    "description": "I own 25% equity in this vendor company",
+    "estimatedValue": 75000,
+    "potentialImpact": "Could influence vendor selection decisions",
+    "mitigationMeasures": "Will recuse from all procurement decisions involving this entity"
+  }
+}

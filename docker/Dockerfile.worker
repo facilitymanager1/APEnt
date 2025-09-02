@@ -1,0 +1,67 @@
+# Worker Queue Dockerfile
+FROM node:18-alpine AS base
+
+# Install security updates and system dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S worker -u 1001
+
+# Copy package files
+COPY package*.json ./
+COPY jobs/*/package*.json ./jobs/*/
+COPY packages/*/package*.json ./packages/*/
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy source code
+COPY . .
+
+# Build the worker
+RUN npm run build -w jobs/worker-queue
+
+# Remove dev dependencies
+RUN npm prune --production
+
+# Production stage
+FROM node:18-alpine AS production
+
+# Install runtime dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S worker -u 1001
+
+# Copy built application
+COPY --from=base --chown=worker:nodejs /usr/src/app/node_modules ./node_modules
+COPY --from=base --chown=worker:nodejs /usr/src/app/jobs/worker-queue/dist ./jobs/worker-queue/dist
+COPY --from=base --chown=worker:nodejs /usr/src/app/packages ./packages
+COPY --from=base --chown=worker:nodejs /usr/src/app/package*.json ./
+
+# Create logs directory
+RUN mkdir -p /usr/src/app/logs && chown -R worker:nodejs /usr/src/app/logs
+
+# Switch to non-root user
+USER worker
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD node -e "process.exit(0)" || exit 1
+
+# Start the worker
+CMD ["dumb-init", "node", "jobs/worker-queue/dist/index.js"]

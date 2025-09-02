@@ -1,0 +1,50 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["ES2022"],
+    "outDir": "./dist",
+    "rootDir": "./",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "removeComments": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "resolveJsonModule": true,
+    "allowSyntheticDefaultImports": true,
+    "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@apent/shared/*": ["packages/shared/src/*"],
+      "@apent/auth/*": ["packages/auth/src/*"],
+      "@apent/common/*": ["packages/common/src/*"]
+    }
+  },
+  "include": [
+    "apps/**/*",
+    "packages/**/*",
+    "jobs/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "**/*.test.ts",
+    "**/*.spec.ts"
+  ],
+  "references": [
+    { "path": "./apps/api" },
+    { "path": "./apps/services/procurement" },
+    { "path": "./apps/services/finance" },
+    { "path": "./apps/services/crm" },
+    { "path": "./apps/services/incentive" },
+    { "path": "./apps/services/audit" },
+    { "path": "./packages/shared" },
+    { "path": "./packages/auth" },
+    { "path": "./packages/common" }
+  ]
+}

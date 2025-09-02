@@ -1,0 +1,147 @@
+# ConfigMap for APEnt Application Configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apent-config
+  namespace: apent-production
+  labels:
+    app.kubernetes.io/name: apent
+    app.kubernetes.io/component: config
+    app.kubernetes.io/version: v1.0.0
+data:
+  # Application Configuration
+  NODE_ENV: "production"
+  API_VERSION: "v1"
+  LOG_LEVEL: "info"
+  
+  # Indian Business Configuration
+  DEFAULT_CURRENCY: "INR"
+  DEFAULT_LOCALE: "en-IN"
+  DEFAULT_TIMEZONE: "Asia/Kolkata"
+  
+  # GST Configuration
+  GST_STANDARD_RATE: "18"
+  GST_REDUCED_RATE: "5"
+  GST_ZERO_RATE: "0"
+  GST_EXEMPT_RATE: "0"
+  
+  # TDS Configuration
+  TDS_PROFESSIONAL_RATE: "10"
+  TDS_CONTRACTOR_RATE: "2"
+  TDS_THRESHOLD_AMOUNT: "30000"
+  
+  # Transaction Limits (in INR)
+  TRANSACTION_LIMIT_INDIVIDUAL: "500000"
+  TRANSACTION_LIMIT_CORPORATE: "2000000"
+  DAILY_TRANSACTION_LIMIT: "5000000"
+  
+  # Database Configuration
+  DATABASE_HOST: "postgres-primary-service.apent-production.svc.cluster.local"
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: "apent"
+  DATABASE_USER: "apent_user"
+  DATABASE_REPLICA_HOST: "postgres-replica-service.apent-production.svc.cluster.local"
+  
+  # Redis Configuration
+  REDIS_HOST: "redis-service.apent-production.svc.cluster.local"
+  REDIS_PORT: "6379"
+  REDIS_QUEUE_HOST: "redis-queue-service.apent-production.svc.cluster.local"
+  REDIS_QUEUE_PORT: "6379"
+  
+  # Authentication Configuration
+  JWT_EXPIRES_IN: "15m"
+  JWT_REFRESH_EXPIRES_IN: "7d"
+  SESSION_MAX_AGE: "86400000"
+  
+  # Rate Limiting
+  RATE_LIMIT_WINDOW_MS: "900000"
+  RATE_LIMIT_MAX_REQUESTS: "100"
+  
+  # Banking Integration
+  BOB_BASE_URL: "https://api.bankofbaroda.co.in"
+  BOB_TIMEOUT: "30000"
+  BOB_VIRTUAL_ACCOUNT_PREFIX: "APENT"
+  PAYMENT_GATEWAY_ENABLED: "true"
+  
+  # Tally Integration
+  TALLY_HOST: "localhost"
+  TALLY_PORT: "9000"
+  TALLY_COMPANY: "Default Company"
+  TALLY_XML_GATEWAY_URL: "http://localhost:9000"
+  TALLY_XML_TIMEOUT: "30000"
+  TALLY_XML_RETRY_ATTEMPTS: "3"
+  TALLY_ODBC_TIMEOUT: "60000"
+  TALLY_ODBC_POOL_SIZE: "5"
+  
+  # Sync Configuration
+  SYNC_INTERVAL_MINUTES: "15"
+  SYNC_BATCH_SIZE: "100"
+  SYNC_TIMEOUT_SECONDS: "300"
+  SYNC_MAX_RETRIES: "3"
+  
+  # Worker Queue Configuration
+  WORKER_CONCURRENCY: "5"
+  MAX_RETRY_ATTEMPTS: "3"
+  JOB_TIMEOUT: "300000"
+  QUEUE_STALE_INTERVAL: "5000"
+  QUEUE_MAX_STALLED_COUNT: "1"
+  
+  # Job Types
+  ENABLE_EMAIL_JOBS: "true"
+  ENABLE_PAYMENT_JOBS: "true"
+  ENABLE_AUDIT_JOBS: "true"
+  ENABLE_TALLY_SYNC_JOBS: "true"
+  
+  # Notification Configuration
+  SMTP_HOST: "smtp.gmail.com"
+  SMTP_PORT: "587"
+  SMTP_SECURE: "false"
+  SMS_PROVIDER: "textlocal"
+  SMS_SENDER: "APENT"
+  
+  # Compliance & Audit
+  AUDIT_LOG_RETENTION_DAYS: "2555"
+  AUDIT_LOG_ENCRYPTION: "true"
+  DATA_RESIDENCY: "IN"
+  GDPR_COMPLIANCE: "false"
+  
+  # Monitoring & Observability
+  ENABLE_METRICS: "true"
+  METRICS_PORT: "9090"
+  ENABLE_HEALTH_CHECK: "true"
+  HEALTH_CHECK_INTERVAL: "30000"
+  APM_SERVICE_NAME: "apent"
+  APM_ENVIRONMENT: "production"
+  
+  # File Storage
+  STORAGE_PROVIDER: "local"
+  STORAGE_PATH: "/usr/src/app/uploads"
+  MAX_FILE_SIZE: "10485760"
+  ALLOWED_FILE_TYPES: "pdf,jpg,jpeg,png,doc,docx,xls,xlsx"
+  AWS_REGION: "ap-south-1"
+  AWS_S3_BUCKET: "apent-documents"
+  
+  # Backup Configuration
+  BACKUP_ENABLED: "true"
+  BACKUP_SCHEDULE: "0 2 * * *"
+  BACKUP_RETENTION_DAYS: "90"
+  BACKUP_ENCRYPT: "true"
+  
+  # Development & Debugging
+  DEBUG: "apent:*"
+  ENABLE_CORS: "true"
+  ENABLE_SWAGGER: "true"
+  API_DOCUMENTATION_PATH: "/api-docs"
+  
+  # Service URLs
+  FINANCE_SERVICE_URL: "http://finance-service.apent-production.svc.cluster.local:3001"
+  PROCUREMENT_SERVICE_URL: "http://procurement-service.apent-production.svc.cluster.local:3002"
+  CRM_SERVICE_URL: "http://crm-service.apent-production.svc.cluster.local:3003"
+  AUDIT_SERVICE_URL: "http://audit-service.apent-production.svc.cluster.local:3004"
+  TALLY_SYNC_SERVICE_URL: "http://tally-sync-service.apent-production.svc.cluster.local:3005"
+  
+  # External Service URLs
+  GOVERNMENT_API_BASE_URL: "https://api.gov.in"
+  GST_VERIFICATION_URL: "https://api.gst.gov.in"
+  PAN_VERIFICATION_URL: "https://api.utiitsl.com"
+  AADHAAR_VERIFICATION_URL: "https://api.uidai.gov.in"

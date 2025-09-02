@@ -1,0 +1,223 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migration
+  namespace: ${NAMESPACE:-apent-staging}
+  labels:
+    app: apent-migration
+    job: database-migration
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: apent-migration
+        job: database-migration
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+      initContainers:
+      - name: wait-for-db
+        image: postgres:15-alpine
+        command: ['sh', '-c']
+        args:
+        - |
+          until pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER; do
+            echo "Waiting for database to be ready..."
+            sleep 2
+          done
+          echo "Database is ready!"
+        env:
+        - name: DB_HOST
+          value: "${DB_HOST:-postgres-service}"
+        - name: DB_PORT
+          value: "${DB_PORT:-5432}"
+        - name: DB_USER
+          value: "${DB_USER:-apent}"
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: apent-secrets
+              key: DATABASE_PASSWORD
+      containers:
+      - name: migrate
+        image: ghcr.io/${GITHUB_REPOSITORY}/migration:${IMAGE_TAG:-latest}
+        imagePullPolicy: Always
+        command: ['sh', '-c']
+        args:
+        - |
+          set -e
+          echo "Starting database migration..."
+          echo "Environment: ${ENVIRONMENT:-staging}"
+          echo "Migration direction: ${MIGRATION_DIRECTION:-up}"
+          
+          # Change to migration directory
+          cd /app/infra/database
+          
+          # Install migration tools if not present
+          npm install -g db-migrate db-migrate-pg || true
+          
+          # Run migrations
+          if [ "${MIGRATION_DIRECTION:-up}" = "up" ]; then
+            echo "Running forward migrations..."
+            db-migrate up
+          else
+            echo "Running rollback migrations..."
+            db-migrate down --count ${ROLLBACK_COUNT:-1}
+          fi
+          
+          echo "Migration completed successfully!"
+          
+          # Generate migration report
+          cat > /tmp/migration-report.txt << EOF
+          Migration Report
+          ================
+          Environment: ${ENVIRONMENT:-staging}
+          Direction: ${MIGRATION_DIRECTION:-up}
+          Timestamp: $(date)
+          Status: SUCCESS
+          EOF
+          
+          echo "Migration report generated:"
+          cat /tmp/migration-report.txt
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: apent-secrets
+              key: DATABASE_URL
+        - name: ENVIRONMENT
+          value: "${ENVIRONMENT:-staging}"
+        - name: MIGRATION_DIRECTION
+          value: "${MIGRATION_DIRECTION:-up}"
+        - name: ROLLBACK_COUNT
+          value: "${ROLLBACK_COUNT:-1}"
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: migration-scripts
+          mountPath: /app/infra/database/migrations
+          readOnly: true
+      volumes:
+      - name: migration-scripts
+        configMap:
+          name: migration-scripts
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: migration-scripts
+  namespace: ${NAMESPACE:-apent-staging}
+  labels:
+    app: apent-migration
+data:
+  # This will be populated by the CI/CD pipeline with actual migration files
+  placeholder.txt: |
+    Migration scripts will be mounted here by the deployment pipeline.
+    This ConfigMap serves as a placeholder and will be updated with actual
+    migration files during deployment.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-seed
+  namespace: ${NAMESPACE:-apent-staging}
+  labels:
+    app: apent-seed
+    job: database-seed
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "1"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: apent-seed
+        job: database-seed
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        fsGroup: 1001
+      containers:
+      - name: seed
+        image: ghcr.io/${GITHUB_REPOSITORY}/api:${IMAGE_TAG:-latest}
+        imagePullPolicy: Always
+        command: ['sh', '-c']
+        args:
+        - |
+          set -e
+          echo "Starting database seeding..."
+          echo "Environment: ${ENVIRONMENT:-staging}"
+          
+          # Only seed if this is a fresh database
+          if [ "${SKIP_SEED:-false}" = "true" ]; then
+            echo "Skipping seed as requested"
+            exit 0
+          fi
+          
+          # Check if data already exists
+          EXISTING_USERS=$(psql "$DATABASE_URL" -t -c "SELECT COUNT(*) FROM users;" | xargs)
+          if [ "$EXISTING_USERS" -gt 0 ]; then
+            echo "Database already contains data, skipping seed"
+            exit 0
+          fi
+          
+          # Run seed script
+          cd /usr/src/app/apps/api
+          node -e "
+            const { seedDatabase } = require('./dist/scripts/seed');
+            seedDatabase().then(() => {
+              console.log('Seeding completed successfully!');
+              process.exit(0);
+            }).catch(err => {
+              console.error('Seeding failed:', err);
+              process.exit(1);
+            });
+          "
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: apent-secrets
+              key: DATABASE_URL
+        - name: ENVIRONMENT
+          value: "${ENVIRONMENT:-staging}"
+        - name: SKIP_SEED
+          value: "${SKIP_SEED:-false}"
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL

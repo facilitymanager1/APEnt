@@ -1,0 +1,266 @@
+# AlertManager Configuration for APEnt
+# Handles alert routing, grouping, and notifications
+
+global:
+  smtp_smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+  smtp_from: 'alerts@apent.com'
+  smtp_auth_username: '${SMTP_USERNAME}'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+# Templates for custom notifications
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Alert routing tree
+route:
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 1h
+  receiver: 'default'
+  routes:
+    # Critical alerts - immediate notification
+    - match:
+        severity: critical
+      receiver: 'critical-alerts'
+      group_wait: 0s
+      group_interval: 5s
+      repeat_interval: 30m
+      
+    # Business critical - immediate notification + escalation
+    - match:
+        category: business_critical
+      receiver: 'business-critical'
+      group_wait: 0s
+      group_interval: 2s
+      repeat_interval: 15m
+      
+    # Security alerts - immediate security team notification
+    - match:
+        category: security
+      receiver: 'security-team'
+      group_wait: 0s
+      group_interval: 1s
+      repeat_interval: 10m
+      
+    # Compliance alerts - regulatory team notification
+    - match:
+        category: compliance
+      receiver: 'compliance-team'
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 2h
+      
+    # Database alerts - DBA team notification
+    - match:
+        category: database
+      receiver: 'dba-team'
+      group_wait: 30s
+      group_interval: 2m
+      repeat_interval: 1h
+      
+    # Infrastructure alerts - DevOps team notification
+    - match:
+        category: infrastructure
+      receiver: 'devops-team'
+      group_wait: 1m
+      group_interval: 5m
+      repeat_interval: 4h
+      
+    # Queue alerts - Operations team notification
+    - match:
+        category: queue
+      receiver: 'operations-team'
+      group_wait: 2m
+      group_interval: 5m
+      repeat_interval: 2h
+
+# Alert receivers/notification channels
+receivers:
+  # Default receiver
+  - name: 'default'
+    email_configs:
+      - to: 'devops@apent.com'
+        subject: 'APEnt Alert: {{ .GroupLabels.alertname }}'
+        body: |
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Service: {{ .Labels.service }}
+          Severity: {{ .Labels.severity }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05" }}
+          {{ end }}
+
+  # Critical alerts - Multiple channels
+  - name: 'critical-alerts'
+    email_configs:
+      - to: 'critical-alerts@apent.com'
+        subject: '🚨 CRITICAL: {{ .GroupLabels.alertname }}'
+        body: |
+          CRITICAL ALERT DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Service: {{ .Labels.service }}
+          Correlation ID: {{ .Labels.correlationId }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          Runbook: {{ .Annotations.runbook_url }}
+          {{ end }}
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#critical-alerts'
+        title: '🚨 Critical Alert: {{ .GroupLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}
+          *Service:* {{ .Labels.service }}
+          *Summary:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Time:* {{ .StartsAt.Format "15:04:05 IST" }}
+          {{ if .Annotations.runbook_url }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
+          {{ end }}
+        send_resolved: true
+    pagerduty_configs:
+      - routing_key: '${PAGERDUTY_ROUTING_KEY}'
+        description: '{{ .GroupLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+
+  # Business critical alerts
+  - name: 'business-critical'
+    email_configs:
+      - to: 'business-alerts@apent.com,ceo@apent.com,cto@apent.com'
+        subject: '💰 BUSINESS CRITICAL: {{ .GroupLabels.alertname }}'
+        body: |
+          BUSINESS CRITICAL ALERT
+          This alert may impact business operations and revenue.
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Service: {{ .Labels.service }}
+          Impact: Business operations may be affected
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#business-critical'
+        title: '💰 Business Critical: {{ .GroupLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}
+          *Service:* {{ .Labels.service }}
+          *Impact:* Business operations affected
+          *Summary:* {{ .Annotations.summary }}
+          *Time:* {{ .StartsAt.Format "15:04:05 IST" }}
+          {{ end }}
+        send_resolved: true
+
+  # Security team alerts
+  - name: 'security-team'
+    email_configs:
+      - to: 'security@apent.com'
+        subject: '🔒 SECURITY ALERT: {{ .GroupLabels.alertname }}'
+        body: |
+          SECURITY INCIDENT DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Severity: {{ .Labels.severity }}
+          User ID: {{ .Labels.userId }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+    slack_configs:
+      - api_url: '${SLACK_SECURITY_WEBHOOK_URL}'
+        channel: '#security-incidents'
+        title: '🔒 Security Alert: {{ .GroupLabels.alertname }}'
+
+  # Compliance team alerts
+  - name: 'compliance-team'
+    email_configs:
+      - to: 'compliance@apent.com,legal@apent.com'
+        subject: '⚖️ COMPLIANCE ALERT: {{ .GroupLabels.alertname }}'
+        body: |
+          COMPLIANCE VIOLATION DETECTED
+          This alert indicates a potential regulatory compliance issue.
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Compliance Type: {{ .Labels.complianceType }}
+          Service: {{ .Labels.service }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+
+  # Database team alerts
+  - name: 'dba-team'
+    email_configs:
+      - to: 'dba@apent.com'
+        subject: '🗄️ DATABASE ALERT: {{ .GroupLabels.alertname }}'
+        body: |
+          DATABASE ISSUE DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Database: {{ .Labels.instance }}
+          Service: {{ .Labels.service }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+
+  # DevOps team alerts
+  - name: 'devops-team'
+    email_configs:
+      - to: 'devops@apent.com'
+        subject: '🔧 INFRASTRUCTURE ALERT: {{ .GroupLabels.alertname }}'
+        body: |
+          INFRASTRUCTURE ISSUE DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Instance: {{ .Labels.instance }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#devops-alerts'
+        title: '🔧 Infrastructure Alert: {{ .GroupLabels.alertname }}'
+
+  # Operations team alerts
+  - name: 'operations-team'
+    email_configs:
+      - to: 'operations@apent.com'
+        subject: '⚙️ OPERATIONS ALERT: {{ .GroupLabels.alertname }}'
+        body: |
+          OPERATIONS ISSUE DETECTED
+          
+          {{ range .Alerts }}
+          Alert: {{ .Annotations.summary }}
+          Description: {{ .Annotations.description }}
+          Queue: {{ .Labels.queue_name }}
+          Service: {{ .Labels.service }}
+          Time: {{ .StartsAt.Format "2006-01-02 15:04:05 IST" }}
+          {{ end }}
+
+# Inhibition rules - suppress lower priority alerts when higher priority ones are active
+inhibit_rules:
+  # If service is down, inhibit all other alerts for that service
+  - source_match:
+      alertname: ServiceDown
+    target_match_re:
+      service: '.*'
+    equal: ['service']
+
+  # If database is down, inhibit connection and query alerts
+  - source_match:
+      alertname: DatabaseConnectionsCritical
+    target_match:
+      alertname: DatabaseConnectionsHigh
+    equal: ['instance']
+
+  # If queue is stalled, inhibit depth alerts
+  - source_match:
+      alertname: QueueProcessingStalled
+    target_match:
+      alertname: QueueDepthHigh
+    equal: ['queue_name']

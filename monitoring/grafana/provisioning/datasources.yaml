@@ -1,0 +1,116 @@
+# Grafana Datasource Configuration
+# Automatically provisions Prometheus and other data sources
+
+apiVersion: 1
+
+datasources:
+  # Prometheus - Main metrics source
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      httpMethod: POST
+      manageAlerts: true
+      prometheusType: Prometheus
+      prometheusVersion: 2.40.0
+      cacheLevel: 'High'
+      disableRecordingRules: false
+      incrementalQueryOverlapWindow: 10m
+      queryTimeout: 60s
+      timeInterval: 15s
+    secureJsonData:
+      # Add basic auth if Prometheus is secured
+      # basicAuthPassword: password
+
+  # Loki - Centralized logging
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: true
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        - datasourceUid: tempo
+          matcherRegex: "trace_id=(\\w+)"
+          name: TraceID
+          url: "$${__value.raw}"
+
+  # Tempo - Distributed tracing
+  - name: Tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    uid: tempo
+    editable: true
+    jsonData:
+      httpMethod: GET
+      serviceMap:
+        datasourceUid: prometheus
+      search:
+        hide: false
+      nodeGraph:
+        enabled: true
+      lokiSearch:
+        datasourceUid: loki
+
+  # PostgreSQL - For custom queries and audit data
+  - name: PostgreSQL-Primary
+    type: postgres
+    access: proxy
+    url: postgres-primary:5432
+    database: apent_production
+    user: ${GRAFANA_POSTGRES_USER}
+    editable: false
+    jsonData:
+      sslmode: require
+      maxOpenConns: 10
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+      postgresVersion: 1400
+      timescaledb: false
+    secureJsonData:
+      password: ${GRAFANA_POSTGRES_PASSWORD}
+
+  # Redis - For cache and queue insights
+  - name: Redis
+    type: redis-datasource
+    access: proxy
+    url: redis://redis-service:6379
+    editable: false
+    jsonData:
+      client: standalone
+      poolSize: 5
+      timeout: 10
+      pingInterval: 0
+      pipelineWindow: 0
+    secureJsonData:
+      password: ${REDIS_PASSWORD}
+
+  # InfluxDB - For time-series business metrics (optional)
+  - name: InfluxDB
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    database: apent_metrics
+    user: ${INFLUX_USER}
+    editable: false
+    jsonData:
+      version: InfluxQL
+      maxSeries: 1000
+      defaultBucket: apent_metrics
+      organization: apent
+      httpMode: GET
+      timeInterval: 10s
+    secureJsonData:
+      token: ${INFLUX_TOKEN}
+
+  # TestData - For development and testing
+  - name: TestData
+    type: testdata
+    access: proxy
+    editable: false
+    isDefault: false

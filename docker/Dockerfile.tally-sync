@@ -1,0 +1,75 @@
+# Tally Sync Service Dockerfile
+FROM node:18-alpine AS base
+
+# Install security updates and system dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    unixodbc \
+    unixodbc-dev \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S tally -u 1001
+
+# Copy package files
+COPY package*.json ./
+COPY apps/services/tally-sync/package*.json ./apps/services/tally-sync/
+COPY packages/*/package*.json ./packages/*/
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy source code
+COPY . .
+
+# Build the service
+RUN npm run build -w apps/services/tally-sync
+
+# Remove dev dependencies
+RUN npm prune --production
+
+# Production stage
+FROM node:18-alpine AS production
+
+# Install runtime dependencies including ODBC
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    unixodbc \
+    unixodbc-dev \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S tally -u 1001
+
+# Copy built application
+COPY --from=base --chown=tally:nodejs /usr/src/app/node_modules ./node_modules
+COPY --from=base --chown=tally:nodejs /usr/src/app/apps/services/tally-sync/dist ./apps/services/tally-sync/dist
+COPY --from=base --chown=tally:nodejs /usr/src/app/packages ./packages
+COPY --from=base --chown=tally:nodejs /usr/src/app/package*.json ./
+
+# Create data and logs directories
+RUN mkdir -p /usr/src/app/data /usr/src/app/logs && \
+    chown -R tally:nodejs /usr/src/app/data /usr/src/app/logs
+
+# Switch to non-root user
+USER tally
+
+# Health check (longer timeout for Tally operations)
+HEALTHCHECK --interval=60s --timeout=15s --start-period=120s --retries=3 \
+    CMD curl -f http://localhost:3005/health || exit 1
+
+# Expose port
+EXPOSE 3005
+
+# Start the service
+CMD ["dumb-init", "node", "apps/services/tally-sync/dist/index.js"]

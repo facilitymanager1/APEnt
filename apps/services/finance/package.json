@@ -1,0 +1,50 @@
+{
+  "name": "@apent/finance-service",
+  "version": "1.0.0",
+  "description": "APEnt Finance Service - Invoice management, payments, taxes, and Bank of Baroda integration",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node-dev --respawn --transpile-only src/main.ts",
+    "start": "node dist/index.js",
+    "test": "jest",
+    "lint": "eslint src/**/*.ts",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@apent/shared": "^1.0.0",
+    "@apent/common": "^1.0.0",
+    "@apent/auth": "^1.0.0",
+    "express": "^4.18.2",
+    "joi": "^17.9.2",
+    "axios": "^1.4.0",
+    "node-cron": "^3.0.2",
+    "crypto": "^1.0.1",
+    "uuid": "^9.0.0",
+    "express-validator": "^7.0.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.17",
+    "@types/node": "^20.4.2",
+    "@types/joi": "^17.2.3",
+    "@types/uuid": "^9.0.2",
+    "@types/node-cron": "^3.0.8",
+    "@types/express-validator": "^3.0.0",
+    "typescript": "^5.1.6",
+    "ts-node-dev": "^2.0.0",
+    "rimraf": "^5.0.1"
+  },
+  "keywords": [
+    "finance",
+    "invoice",
+    "payment",
+    "tax",
+    "GST",
+    "TDS",
+    "bank-integration",
+    "journal-entries"
+  ],
+  "author": "APEnt Team",
+  "license": "MIT"
+}
+

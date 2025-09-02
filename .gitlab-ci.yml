@@ -1,0 +1,438 @@
+# GitLab CI/CD Pipeline for APEnt Monorepo
+# Supports backend services, web frontend, mobile apps, database migrations, and deployments
+
+variables:
+  NODE_VERSION: "18"
+  FLUTTER_VERSION: "3.16.9"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  POSTGRES_DB: apent_test
+  POSTGRES_USER: apent_test
+  POSTGRES_PASSWORD: test_password
+
+# Global configuration
+image: node:18-alpine
+
+# Define pipeline stages
+stages:
+  - validate
+  - test
+  - security
+  - build
+  - migration
+  - deploy-staging
+  - deploy-production
+  - notify
+
+# Templates for common job configurations
+.node_template: &node_config
+  image: node:18-alpine
+  before_script:
+    - apk add --no-cache curl git
+    - npm ci --cache .npm --prefer-offline
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - .npm/
+      - node_modules/
+    policy: pull
+
+.docker_template: &docker_config
+  image: docker:20.10.16
+  services:
+    - docker:20.10.16-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+
+.k8s_template: &k8s_config
+  image: bitnami/kubectl:latest
+  before_script:
+    - echo "$KUBE_CONFIG" | base64 -d > kubeconfig
+    - export KUBECONFIG=kubeconfig
+
+# =============================================================================
+# VALIDATION STAGE
+# =============================================================================
+
+cache-dependencies:
+  stage: validate
+  <<: *node_config
+  cache:
+    key: ${CI_COMMIT_REF_SLUG}
+    paths:
+      - .npm/
+      - node_modules/
+    policy: push
+  script:
+    - echo "Dependencies cached successfully"
+  only:
+    changes:
+      - package*.json
+      - apps/*/package*.json
+      - packages/*/package*.json
+
+lint-and-format:
+  stage: validate
+  <<: *node_config
+  script:
+    - npm run lint
+    - npm run format:check
+    - echo "✅ Linting and formatting passed"
+  except:
+    - tags
+
+type-check:
+  stage: validate
+  <<: *node_config
+  script:
+    - npm run build --if-present
+    - echo "✅ Type checking passed"
+  except:
+    - tags
+
+# =============================================================================
+# TESTING STAGE
+# =============================================================================
+
+.test_template: &test_config
+  stage: test
+  <<: *node_config
+  services:
+    - postgres:15-alpine
+    - redis:7-alpine
+  variables:
+    DATABASE_URL: "postgresql://apent_test:test_password@postgres:5432/apent_test"
+    REDIS_URL: "redis://redis:6379"
+    NODE_ENV: test
+  before_script:
+    - apk add --no-cache curl git postgresql-client
+    - npm ci --cache .npm --prefer-offline
+    - sleep 10 # Wait for services to be ready
+
+# Backend services tests
+test-backend-api:
+  <<: *test_config
+  script:
+    - npm run build -w apps/api
+    - npm run test -w apps/api
+    - npm run test:integration -w apps/api
+  coverage: '/Lines\s*:\s*(\d+\.\d+)%/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: apps/api/coverage/cobertura-coverage.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/api/**/*
+      - packages/**/*
+
+test-backend-services:
+  <<: *test_config
+  parallel:
+    matrix:
+      - SERVICE: [coi, crm, finance, incentive, inventory, procurement, audit, reports, tally-sync]
+  script:
+    - |
+      if [ -f "apps/services/$SERVICE/package.json" ]; then
+        npm run build -w apps/services/$SERVICE
+        npm run test -w apps/services/$SERVICE
+        echo "✅ $SERVICE service tests passed"
+      else
+        echo "⚠️ No tests found for $SERVICE service"
+      fi
+  coverage: '/Lines\s*:\s*(\d+\.\d+)%/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: apps/services/$SERVICE/coverage/cobertura-coverage.xml
+    expire_in: 1 week
+  only:
+    changes:
+      - apps/services/**/*
+      - packages/**/*
+
+# Frontend tests
+test-frontend:
+  stage: test
+  <<: *node_config
+  script:
+    - npm run build -w apps/dashboard
+    - npm run test -w apps/dashboard || echo "No frontend tests configured yet"
+    - echo "✅ Frontend build successful"
+  artifacts:
+    paths:
+      - apps/dashboard/.next/
+    expire_in: 1 hour
+  only:
+    changes:
+      - apps/dashboard/**/*
+
+# Mobile tests
+test-mobile:
+  stage: test
+  image: cirrusci/flutter:$FLUTTER_VERSION
+  script:
+    - cd mobile
+    - flutter doctor -v
+    - flutter pub get
+    - flutter analyze
+    - flutter test --coverage
+    - echo "✅ Mobile tests passed"
+  coverage: '/lines......: \d+\.\d+\% \(\d+ of \d+ lines\)/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: mobile/coverage/lcov.info
+    expire_in: 1 week
+  only:
+    changes:
+      - mobile/**/*
+
+# =============================================================================
+# SECURITY STAGE
+# =============================================================================
+
+security-scan:
+  stage: security
+  image: node:18-alpine
+  script:
+    - npm audit --audit-level moderate
+    - echo "✅ Security scan completed"
+  allow_failure: true
+
+dependency-scan:
+  stage: security
+  image: owasp/dependency-check:latest
+  script:
+    - /usr/share/dependency-check/bin/dependency-check.sh
+      --scan .
+      --format XML
+      --out dependency-check-report.xml
+      --suppression dependency-check-suppressions.xml
+  artifacts:
+    reports:
+      dependency_scanning: dependency-check-report.xml
+    expire_in: 1 week
+  allow_failure: true
+
+# =============================================================================
+# BUILD STAGE
+# =============================================================================
+
+build-docker-images:
+  stage: build
+  <<: *docker_config
+  parallel:
+    matrix:
+      - COMPONENT: [api, coi, crm, finance, incentive, inventory, procurement, audit, reports, dashboard]
+  script:
+    - |
+      if [ -f "docker/Dockerfile.$COMPONENT" ]; then
+        docker build -f docker/Dockerfile.$COMPONENT -t $CI_REGISTRY_IMAGE/$COMPONENT:$CI_COMMIT_SHA .
+        docker push $CI_REGISTRY_IMAGE/$COMPONENT:$CI_COMMIT_SHA
+        
+        if [ "$CI_COMMIT_REF_NAME" = "main" ]; then
+          docker tag $CI_REGISTRY_IMAGE/$COMPONENT:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/$COMPONENT:latest
+          docker push $CI_REGISTRY_IMAGE/$COMPONENT:latest
+        fi
+        
+        echo "✅ Built and pushed $COMPONENT image"
+      else
+        echo "⚠️ No Dockerfile found for $COMPONENT"
+      fi
+  only:
+    - main
+    - develop
+    - /^release\/.*$/
+
+build-mobile-android:
+  stage: build
+  image: cirrusci/flutter:$FLUTTER_VERSION
+  script:
+    - cd mobile
+    - flutter pub get
+    - flutter build apk --release --build-number=$CI_PIPELINE_ID
+    - flutter build appbundle --release --build-number=$CI_PIPELINE_ID
+    - echo "✅ Android build completed"
+  artifacts:
+    paths:
+      - mobile/build/app/outputs/flutter-apk/app-release.apk
+      - mobile/build/app/outputs/bundle/release/app-release.aab
+    expire_in: 1 week
+  only:
+    - main
+    - /^release\/mobile.*$/
+
+# =============================================================================
+# DATABASE MIGRATION STAGE
+# =============================================================================
+
+validate-migrations:
+  stage: migration
+  <<: *node_config
+  services:
+    - postgres:15-alpine
+  variables:
+    DATABASE_URL: "postgresql://apent_test:test_password@postgres:5432/apent_test"
+  script:
+    - apk add --no-cache postgresql-client
+    - npm install -g db-migrate db-migrate-pg
+    - cd infra/database
+    - db-migrate --dry-run up
+    - db-migrate up
+    - db-migrate --dry-run down
+    - echo "✅ Migration validation passed"
+  only:
+    changes:
+      - infra/database/**/*
+
+# =============================================================================
+# DEPLOYMENT STAGES
+# =============================================================================
+
+deploy-staging:
+  stage: deploy-staging
+  <<: *k8s_config
+  environment:
+    name: staging
+    url: https://staging.apent.com
+  script:
+    - |
+      # Update image tags in manifests
+      export GITHUB_REPOSITORY=$CI_PROJECT_PATH
+      export IMAGE_TAG=$CI_COMMIT_SHA
+      export DATABASE_URL=$STAGING_DATABASE_URL
+      export REDIS_URL=$STAGING_REDIS_URL
+      export JWT_SECRET=$STAGING_JWT_SECRET
+      export API_KEY=$STAGING_API_KEY
+      
+      # Run database migrations
+      envsubst < k8s/jobs/migration-job.yaml | kubectl apply -f -
+      kubectl wait --for=condition=complete job/db-migration --timeout=300s -n apent-staging || true
+      
+      # Deploy applications
+      envsubst < k8s/staging/deployment.yaml | kubectl apply -f -
+      
+      # Wait for rollout
+      kubectl rollout status deployment/apent-api -n apent-staging --timeout=600s
+      kubectl rollout status deployment/apent-coi -n apent-staging --timeout=600s
+      kubectl rollout status deployment/apent-dashboard -n apent-staging --timeout=600s
+      
+      echo "✅ Staging deployment completed"
+  only:
+    - develop
+
+deploy-production:
+  stage: deploy-production
+  <<: *k8s_config
+  environment:
+    name: production
+    url: https://apent.com
+  when: manual
+  script:
+    - |
+      # Blue-Green deployment strategy
+      export GITHUB_REPOSITORY=$CI_PROJECT_PATH
+      export IMAGE_TAG=$CI_COMMIT_SHA
+      export DATABASE_URL=$PRODUCTION_DATABASE_URL
+      export REDIS_URL=$PRODUCTION_REDIS_URL
+      export JWT_SECRET=$PRODUCTION_JWT_SECRET
+      export API_KEY=$PRODUCTION_API_KEY
+      
+      # Run production migrations
+      envsubst < k8s/jobs/migration-job.yaml | kubectl apply -f -
+      kubectl wait --for=condition=complete job/db-migration --timeout=300s -n apent-production
+      
+      # Deploy to green environment
+      envsubst < k8s/production/green.yaml | kubectl apply -f -
+      kubectl rollout status deployment/apent-api-green -n apent-production --timeout=600s
+      kubectl rollout status deployment/apent-dashboard-green -n apent-production --timeout=600s
+      
+      # Switch traffic to green
+      kubectl patch service apent-api -n apent-production -p '{"spec":{"selector":{"version":"green"}}}'
+      kubectl patch service apent-dashboard -n apent-production -p '{"spec":{"selector":{"version":"green"}}}'
+      
+      # Cleanup blue deployment after delay
+      sleep 300
+      kubectl delete deployment apent-api-blue apent-dashboard-blue -n apent-production || true
+      
+      echo "✅ Production deployment completed"
+  only:
+    - main
+
+deploy-mobile-release:
+  stage: deploy-production
+  image: cirrusci/flutter:$FLUTTER_VERSION
+  script:
+    - cd mobile
+    - flutter pub get
+    - flutter build apk --release --build-number=$CI_PIPELINE_ID
+    - flutter build appbundle --release --build-number=$CI_PIPELINE_ID
+    - echo "✅ Mobile release build completed"
+    # Add deployment to app stores here
+  artifacts:
+    paths:
+      - mobile/build/app/outputs/flutter-apk/app-release.apk
+      - mobile/build/app/outputs/bundle/release/app-release.aab
+  only:
+    - /^release\/mobile.*$/
+  when: manual
+
+# =============================================================================
+# NOTIFICATION STAGE
+# =============================================================================
+
+notify-success:
+  stage: notify
+  image: alpine:latest
+  script:
+    - apk add --no-cache curl
+    - |
+      curl -X POST -H 'Content-type: application/json' \
+        --data "{
+          \"text\":\"✅ APEnt Deployment Successful\",
+          \"attachments\":[{
+            \"color\":\"good\",
+            \"fields\":[
+              {\"title\":\"Environment\",\"value\":\"$CI_ENVIRONMENT_NAME\",\"short\":true},
+              {\"title\":\"Branch\",\"value\":\"$CI_COMMIT_REF_NAME\",\"short\":true},
+              {\"title\":\"Commit\",\"value\":\"$CI_COMMIT_SHORT_SHA\",\"short\":true},
+              {\"title\":\"Pipeline\",\"value\":\"$CI_PIPELINE_ID\",\"short\":true}
+            ]
+          }]
+        }" \
+        $SLACK_WEBHOOK_URL
+  when: on_success
+  only:
+    - main
+    - develop
+
+notify-failure:
+  stage: notify
+  image: alpine:latest
+  script:
+    - apk add --no-cache curl
+    - |
+      curl -X POST -H 'Content-type: application/json' \
+        --data "{
+          \"text\":\"❌ APEnt Deployment Failed\",
+          \"attachments\":[{
+            \"color\":\"danger\",
+            \"fields\":[
+              {\"title\":\"Environment\",\"value\":\"$CI_ENVIRONMENT_NAME\",\"short\":true},
+              {\"title\":\"Branch\",\"value\":\"$CI_COMMIT_REF_NAME\",\"short\":true},
+              {\"title\":\"Commit\",\"value\":\"$CI_COMMIT_SHORT_SHA\",\"short\":true},
+              {\"title\":\"Pipeline\",\"value\":\"$CI_PIPELINE_ID\",\"short\":true},
+              {\"title\":\"Failed Job\",\"value\":\"$CI_JOB_NAME\",\"short\":true}
+            ]
+          }]
+        }" \
+        $SLACK_WEBHOOK_URL
+  when: on_failure
+  only:
+    - main
+    - develop

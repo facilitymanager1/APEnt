@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apent-production
+  labels:
+    name: apent-production
+    environment: production
+    app.kubernetes.io/name: apent
+    app.kubernetes.io/version: v1.0.0
+    app.kubernetes.io/managed-by: kubernetes
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apent-staging
+  labels:
+    name: apent-staging
+    environment: staging
+    app.kubernetes.io/name: apent
+    app.kubernetes.io/version: v1.0.0
+    app.kubernetes.io/managed-by: kubernetes

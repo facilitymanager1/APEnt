@@ -1,0 +1,650 @@
+name: APEnt CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop, 'feature/*', 'hotfix/*']
+  pull_request:
+    branches: [main, develop]
+  release:
+    types: [published]
+
+env:
+  NODE_VERSION: '18.x'
+  FLUTTER_VERSION: '3.16.x'
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  # =============================================================================
+  # LINT AND FORMAT CHECK
+  # =============================================================================
+  lint-and-format:
+    name: Lint & Format Check
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint TypeScript/JavaScript
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run build --if-present
+
+  # =============================================================================
+  # SECURITY SCAN
+  # =============================================================================
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run npm audit
+        run: npm audit --audit-level moderate
+
+      - name: Run Snyk to check for vulnerabilities
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high
+
+  # =============================================================================
+  # BACKEND SERVICES - BUILD & TEST
+  # =============================================================================
+  backend-services:
+    name: Backend Services
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    strategy:
+      matrix:
+        service: [api, audit, coi, crm, finance, incentive, inventory, procurement, reports, tally-sync]
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build service
+        run: npm run build -w apps/services/${{ matrix.service }}
+        if: hashFiles('apps/services/${{ matrix.service }}/package.json') != ''
+
+      - name: Run unit tests
+        run: npm run test -w apps/services/${{ matrix.service }}
+        if: hashFiles('apps/services/${{ matrix.service }}/package.json') != ''
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Run integration tests
+        run: npm run test:integration -w apps/services/${{ matrix.service }}
+        if: hashFiles('apps/services/${{ matrix.service }}/test/integration') != ''
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Generate test coverage
+        run: npm run test:coverage -w apps/services/${{ matrix.service }}
+        if: hashFiles('apps/services/${{ matrix.service }}/package.json') != ''
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./apps/services/${{ matrix.service }}/coverage/lcov.info
+          flags: backend-${{ matrix.service }}
+
+  # =============================================================================
+  # API GATEWAY - BUILD & TEST
+  # =============================================================================
+  api-gateway:
+    name: API Gateway
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build API Gateway
+        run: npm run build -w apps/api
+
+      - name: Run unit tests
+        run: npm run test -w apps/api
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Run API integration tests
+        run: npm run test:api -w apps/api
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+          REDIS_URL: redis://localhost:6379
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./apps/api/coverage/lcov.info
+          flags: api-gateway
+
+  # =============================================================================
+  # WEB FRONTEND - BUILD & TEST
+  # =============================================================================
+  web-frontend:
+    name: Web Frontend
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build dashboard
+        run: npm run build -w apps/dashboard
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_ENVIRONMENT: production
+
+      - name: Run frontend tests
+        run: npm run test -w apps/dashboard
+        if: hashFiles('apps/dashboard/jest.config.js') != ''
+
+      - name: Run E2E tests
+        uses: cypress-io/github-action@v6
+        with:
+          working-directory: apps/dashboard
+          start: npm run start
+          wait-on: 'http://localhost:3000'
+          browser: chrome
+        env:
+          CYPRESS_RECORD_KEY: ${{ secrets.CYPRESS_RECORD_KEY }}
+
+      - name: Build static export (if needed)
+        run: npm run export -w apps/dashboard
+        if: hashFiles('apps/dashboard/next.config.js') != '' && contains(github.ref, 'refs/heads/main')
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: web-frontend-build
+          path: apps/dashboard/.next/
+          retention-days: 30
+
+  # =============================================================================
+  # MOBILE APP - BUILD & TEST
+  # =============================================================================
+  mobile-app:
+    name: Mobile App
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+
+      - name: Flutter doctor
+        run: flutter doctor -v
+        working-directory: mobile
+
+      - name: Get dependencies
+        run: flutter pub get
+        working-directory: mobile
+
+      - name: Analyze code
+        run: flutter analyze
+        working-directory: mobile
+
+      - name: Run tests
+        run: flutter test --coverage
+        working-directory: mobile
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./mobile/coverage/lcov.info
+          flags: mobile
+
+  # =============================================================================
+  # DATABASE MIGRATIONS
+  # =============================================================================
+  database-migrations:
+    name: Database Migrations
+    runs-on: ubuntu-latest
+    needs: [lint-and-format]
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install migration tool
+        run: npm install -g db-migrate db-migrate-pg
+
+      - name: Run migrations (dry run)
+        run: |
+          cd infra/database
+          db-migrate --dry-run up
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+      - name: Run migrations
+        run: |
+          cd infra/database
+          db-migrate up
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+      - name: Validate schema
+        run: |
+          cd infra/database
+          psql $DATABASE_URL -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public';"
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+  # =============================================================================
+  # BUILD DOCKER IMAGES
+  # =============================================================================
+  build-docker-images:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [backend-services, api-gateway, web-frontend]
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/')
+    
+    strategy:
+      matrix:
+        component: [api, coi, crm, finance, incentive, inventory, procurement, audit, reports, dashboard]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.component }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix={{branch}}-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./docker/Dockerfile.${{ matrix.component }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+            NODE_ENV=production
+
+  # =============================================================================
+  # DEPLOY TO STAGING
+  # =============================================================================
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [build-docker-images, database-migrations]
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    environment: staging
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name apent-staging-cluster
+
+      - name: Deploy database migrations
+        run: |
+          envsubst < k8s/jobs/migration-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/db-migration --timeout=300s
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          IMAGE_TAG: ${{ github.sha }}
+
+      - name: Deploy backend services
+        run: |
+          envsubst < k8s/staging/ | kubectl apply -f -
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          REDIS_URL: ${{ secrets.STAGING_REDIS_URL }}
+          JWT_SECRET: ${{ secrets.STAGING_JWT_SECRET }}
+          API_KEY: ${{ secrets.STAGING_API_KEY }}
+          IMAGE_TAG: ${{ github.sha }}
+
+      - name: Deploy web frontend
+        run: |
+          envsubst < k8s/frontend/staging.yaml | kubectl apply -f -
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.STAGING_API_URL }}
+          IMAGE_TAG: ${{ github.sha }}
+
+      - name: Wait for deployment
+        run: |
+          kubectl rollout status deployment/apent-api --timeout=600s
+          kubectl rollout status deployment/apent-dashboard --timeout=600s
+
+      - name: Run smoke tests
+        run: |
+          npm run test:smoke
+        env:
+          STAGING_URL: ${{ secrets.STAGING_URL }}
+
+  # =============================================================================
+  # DEPLOY TO PRODUCTION
+  # =============================================================================
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [build-docker-images, database-migrations]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name apent-production-cluster
+
+      - name: Deploy database migrations
+        run: |
+          envsubst < k8s/jobs/migration-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/db-migration --timeout=300s
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          IMAGE_TAG: ${{ github.sha }}
+
+      - name: Deploy with blue-green strategy
+        run: |
+          # Deploy to green environment
+          envsubst < k8s/production/green.yaml | kubectl apply -f -
+          kubectl rollout status deployment/apent-api-green --timeout=600s
+          kubectl rollout status deployment/apent-dashboard-green --timeout=600s
+          
+          # Run production smoke tests
+          npm run test:production-smoke
+          
+          # Switch traffic to green
+          kubectl patch service apent-api -p '{"spec":{"selector":{"version":"green"}}}'
+          kubectl patch service apent-dashboard -p '{"spec":{"selector":{"version":"green"}}}'
+          
+          # Wait and cleanup blue
+          sleep 300
+          kubectl delete deployment apent-api-blue apent-dashboard-blue || true
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          REDIS_URL: ${{ secrets.PRODUCTION_REDIS_URL }}
+          JWT_SECRET: ${{ secrets.PRODUCTION_JWT_SECRET }}
+          API_KEY: ${{ secrets.PRODUCTION_API_KEY }}
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_URL }}
+          IMAGE_TAG: ${{ github.sha }}
+
+  # =============================================================================
+  # BUILD AND DEPLOY MOBILE RELEASES
+  # =============================================================================
+  mobile-release:
+    name: Mobile Release
+    runs-on: ubuntu-latest
+    needs: [mobile-app]
+    if: startsWith(github.ref, 'refs/tags/mobile-')
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+
+      - name: Setup Java for Android
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Get dependencies
+        run: flutter pub get
+        working-directory: mobile
+
+      - name: Build Android APK
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+        working-directory: mobile
+        env:
+          FLUTTER_APP_FLAVOR: production
+          API_BASE_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Build Android App Bundle
+        run: |
+          flutter build appbundle --release --build-number=${{ github.run_number }}
+        working-directory: mobile
+        env:
+          FLUTTER_APP_FLAVOR: production
+          API_BASE_URL: ${{ secrets.PRODUCTION_API_URL }}
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: android-release
+          path: |
+            mobile/build/app/outputs/flutter-apk/app-release.apk
+            mobile/build/app/outputs/bundle/release/app-release.aab
+
+      - name: Deploy to Google Play (Internal Testing)
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+          packageName: com.apent.mobile
+          releaseFiles: mobile/build/app/outputs/bundle/release/app-release.aab
+          track: internal
+          status: completed
+
+  # =============================================================================
+  # NOTIFICATION
+  # =============================================================================
+  notify:
+    name: Notify Deployment
+    runs-on: ubuntu-latest
+    needs: [deploy-staging, deploy-production, mobile-release]
+    if: always() && (needs.deploy-staging.result != 'skipped' || needs.deploy-production.result != 'skipped' || needs.mobile-release.result != 'skipped')
+    
+    steps:
+      - name: Notify Slack
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          channel: '#deployments'
+          fields: repo,message,commit,author,action,eventName,ref,workflow
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Notify Microsoft Teams
+        uses: skitionek/notify-microsoft-teams@master
+        if: always()
+        with:
+          webhook_url: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          overwrite: |
+            {
+              "@type": "MessageCard",
+              "@context": "https://schema.org/extensions",
+              "summary": "APEnt Deployment Pipeline",
+              "themeColor": "${{ job.status == 'success' && '00FF00' || 'FF0000' }}",
+              "sections": [{
+                "activityTitle": "APEnt Deployment ${{ job.status }}",
+                "activitySubtitle": "Branch: ${{ github.ref }}",
+                "facts": [
+                  {"name": "Repository", "value": "${{ github.repository }}"},
+                  {"name": "Commit", "value": "${{ github.sha }}"},
+                  {"name": "Author", "value": "${{ github.actor }}"},
+                  {"name": "Status", "value": "${{ job.status }}"}
+                ]
+              }]
+            }

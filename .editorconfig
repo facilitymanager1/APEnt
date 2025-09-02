@@ -1,0 +1,85 @@
+# EditorConfig is awesome: https://EditorConfig.org
+
+# top-most EditorConfig file
+root = true
+
+# All files
+[*]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+max_line_length = 120
+
+# JavaScript/TypeScript files
+[*.{js,jsx,ts,tsx}]
+indent_size = 2
+quote_type = single
+
+# JSON files
+[*.json]
+indent_size = 2
+
+# YAML files
+[*.{yml,yaml}]
+indent_size = 2
+
+# Python files (for scripts)
+[*.py]
+indent_size = 4
+
+# Markdown files
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+# Package.json files
+[package.json]
+indent_size = 2
+
+# Docker files
+[Dockerfile*]
+indent_size = 4
+
+# SQL files
+[*.sql]
+indent_size = 4
+
+# Shell scripts
+[*.{sh,bash,zsh}]
+indent_size = 4
+
+# Configuration files
+[*.{conf,config,ini}]
+indent_size = 4
+
+# Make files
+[{Makefile,*.mk}]
+indent_style = tab
+
+# Go files
+[*.go]
+indent_style = tab
+indent_size = 4
+
+# Dart/Flutter files
+[*.dart]
+indent_size = 2
+
+# C/C++ files
+[*.{c,cpp,h,hpp}]
+indent_size = 4
+
+# Java files
+[*.java]
+indent_size = 4
+
+# XML files
+[*.xml]
+indent_size = 2
+
+# Properties files
+[*.properties]
+indent_size = 4

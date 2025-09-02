@@ -1,0 +1,247 @@
+name: Hotfix Deployment
+
+on:
+  push:
+    branches: ['hotfix/*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - staging
+          - production
+      services:
+        description: 'Services to deploy (comma-separated)'
+        required: true
+        default: 'all'
+
+env:
+  NODE_VERSION: '18.x'
+
+jobs:
+  # =============================================================================
+  # HOTFIX VALIDATION
+  # =============================================================================
+  validate-hotfix:
+    name: Validate Hotfix
+    runs-on: ubuntu-latest
+    
+    outputs:
+      services: ${{ steps.parse-services.outputs.services }}
+      environment: ${{ steps.parse-environment.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Parse services
+        id: parse-services
+        run: |
+          if [ "${{ github.event.inputs.services }}" == "all" ] || [ -z "${{ github.event.inputs.services }}" ]; then
+            echo "services=[\"api\",\"coi\",\"crm\",\"finance\",\"incentive\",\"inventory\",\"procurement\",\"audit\",\"reports\",\"dashboard\"]" >> $GITHUB_OUTPUT
+          else
+            services=$(echo "${{ github.event.inputs.services }}" | jq -R 'split(",") | map(. | gsub("^\\s+|\\s+$"; ""))')
+            echo "services=$services" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Parse environment
+        id: parse-environment
+        run: |
+          if [ "${{ github.event_name }}" == "push" ]; then
+            echo "environment=staging" >> $GITHUB_OUTPUT
+          else
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Validate hotfix branch
+        if: startsWith(github.ref, 'refs/heads/hotfix/')
+        run: |
+          echo "Hotfix branch detected: ${{ github.ref }}"
+          # Extract issue number from branch name
+          ISSUE_NUMBER=$(echo "${{ github.ref }}" | sed 's/refs\/heads\/hotfix\///' | sed 's/-.*//')
+          echo "Issue number: $ISSUE_NUMBER"
+
+  # =============================================================================
+  # FAST BUILD AND TEST
+  # =============================================================================
+  fast-build:
+    name: Fast Build & Critical Tests
+    runs-on: ubuntu-latest
+    needs: [validate-hotfix]
+    
+    strategy:
+      matrix:
+        service: ${{ fromJson(needs.validate-hotfix.outputs.services) }}
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build service
+        run: npm run build -w apps/services/${{ matrix.service }}
+        if: matrix.service != 'dashboard'
+
+      - name: Build dashboard
+        run: npm run build -w apps/dashboard
+        if: matrix.service == 'dashboard'
+
+      - name: Run critical tests only
+        run: npm run test:critical -w apps/services/${{ matrix.service }}
+        if: matrix.service != 'dashboard'
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+  # =============================================================================
+  # EMERGENCY DEPLOY
+  # =============================================================================
+  emergency-deploy:
+    name: Emergency Deploy
+    runs-on: ubuntu-latest
+    needs: [validate-hotfix, fast-build]
+    environment: ${{ needs.validate-hotfix.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Update kubeconfig
+        run: |
+          if [ "${{ needs.validate-hotfix.outputs.environment }}" == "production" ]; then
+            aws eks update-kubeconfig --name apent-production-cluster
+          else
+            aws eks update-kubeconfig --name apent-staging-cluster
+          fi
+
+      - name: Build and deploy hotfix
+        run: |
+          # Build Docker images with hotfix tag
+          docker build -t apent-hotfix:${{ github.sha }} .
+          
+          # Tag and push to registry
+          docker tag apent-hotfix:${{ github.sha }} ghcr.io/${{ github.repository }}/hotfix:${{ github.sha }}
+          docker push ghcr.io/${{ github.repository }}/hotfix:${{ github.sha }}
+          
+          # Deploy with rolling update
+          kubectl set image deployment/apent-api api=ghcr.io/${{ github.repository }}/hotfix:${{ github.sha }}
+          kubectl rollout status deployment/apent-api --timeout=300s
+        env:
+          DOCKER_BUILDKIT: 1
+
+      - name: Run smoke tests
+        run: |
+          npm run test:smoke:critical
+        env:
+          TARGET_URL: ${{ needs.validate-hotfix.outputs.environment == 'production' && secrets.PRODUCTION_URL || secrets.STAGING_URL }}
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          kubectl rollout undo deployment/apent-api
+          kubectl rollout status deployment/apent-api --timeout=300s
+
+  # =============================================================================
+  # NOTIFY EMERGENCY
+  # =============================================================================
+  notify-emergency:
+    name: Emergency Notification
+    runs-on: ubuntu-latest
+    needs: [emergency-deploy]
+    if: always()
+    
+    steps:
+      - name: Notify emergency channel
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ needs.emergency-deploy.result }}
+          channel: '#emergency-deployments'
+          fields: repo,message,commit,author,action,eventName,ref,workflow
+          custom_payload: |
+            {
+              "text": "🚨 EMERGENCY HOTFIX DEPLOYMENT",
+              "attachments": [
+                {
+                  "color": "${{ needs.emergency-deploy.result == 'success' && 'good' || 'danger' }}",
+                  "fields": [
+                    {"title": "Status", "value": "${{ needs.emergency-deploy.result }}", "short": true},
+                    {"title": "Environment", "value": "${{ needs.validate-hotfix.outputs.environment }}", "short": true},
+                    {"title": "Branch", "value": "${{ github.ref }}", "short": true},
+                    {"title": "Commit", "value": "${{ github.sha }}", "short": true}
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.EMERGENCY_SLACK_WEBHOOK_URL }}
+
+      - name: Create incident report
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `🚨 Emergency deployment failed: ${context.ref}`,
+              body: `
+                ## Emergency Deployment Failure
+                
+                **Branch:** ${context.ref}
+                **Commit:** ${context.sha}
+                **Environment:** ${{ needs.validate-hotfix.outputs.environment }}
+                **Time:** ${new Date().toISOString()}
+                
+                ### Failure Details
+                - Build Status: ${{ needs.fast-build.result }}
+                - Deploy Status: ${{ needs.emergency-deploy.result }}
+                
+                ### Next Steps
+                1. Review logs in GitHub Actions
+                2. Check application health
+                3. Consider manual rollback if needed
+                4. Update incident tracking
+                
+                **Action Required:** Immediate investigation needed
+              `,
+              labels: ['emergency', 'deployment-failure', 'incident']
+            })

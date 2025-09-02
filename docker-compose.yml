@@ -1,0 +1,690 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Primary Database
+  postgres-primary:
+    image: postgres:15-alpine
+    container_name: apent-postgres-primary
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: apent
+      POSTGRES_USER: apent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secure_password_change_me}
+      POSTGRES_REPLICATION_USER: replicator
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-replication_password}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=en_IN.UTF-8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_primary_data:/var/lib/postgresql/data
+      - ./infra/database/migrations:/docker-entrypoint-initdb.d/migrations
+      - ./infra/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./infra/database/stored_procedures.sql:/docker-entrypoint-initdb.d/02-stored_procedures.sql
+      - ./infra/database/materialized_views.sql:/docker-entrypoint-initdb.d/03-materialized_views.sql
+      - ./docker/postgres/primary.conf:/etc/postgresql/postgresql.conf
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apent_user -d apent"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # PostgreSQL Read Replica
+  postgres-replica:
+    image: postgres:15-alpine
+    container_name: apent-postgres-replica
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: apent_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secure_password_change_me}
+      POSTGRES_REPLICATION_USER: replicator
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-replication_password}
+      PGUSER: apent_user
+      POSTGRES_DB: apent
+      POSTGRES_PRIMARY_HOST: postgres-primary
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres/replica.conf:/etc/postgresql/postgresql.conf
+      - ./docker/postgres/setup-replica.sh:/docker-entrypoint-initdb.d/setup-replica.sh
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apent_user -d apent"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  # Redis Cache & Session Store
+  redis:
+    image: redis:7-alpine
+    container_name: apent-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+      - ./docker/redis/redis.conf:/etc/redis/redis.conf
+    command: redis-server /etc/redis/redis.conf
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Message Queue (Redis for simplicity, can be replaced with RabbitMQ)
+  redis-queue:
+    image: redis:7-alpine
+    container_name: apent-redis-queue
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_queue_data:/data
+      - ./docker/redis/queue.conf:/etc/redis/redis.conf
+    command: redis-server /etc/redis/redis.conf
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # APEnt API Gateway
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    container_name: apent-api
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      DATABASE_REPLICA_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent
+      
+      # Redis Configuration
+      REDIS_URL: redis://redis:6379
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Security
+      JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_key_change_me}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-your_jwt_refresh_secret_change_me}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-your_encryption_key_change_me}
+      
+      # Indian Business Configuration
+      DEFAULT_CURRENCY: INR
+      DEFAULT_LOCALE: en-IN
+      DEFAULT_TIMEZONE: Asia/Kolkata
+      
+      # GST Configuration
+      GST_STANDARD_RATE: 18
+      GST_REDUCED_RATE: 5
+      TDS_PROFESSIONAL_RATE: 10
+      TDS_THRESHOLD_AMOUNT: 30000
+      
+      # Banking Integration
+      BANK_OF_BARODA_CLIENT_ID: ${BOB_CLIENT_ID:-}
+      BANK_OF_BARODA_CLIENT_SECRET: ${BOB_CLIENT_SECRET:-}
+      BANK_OF_BARODA_BASE_URL: ${BOB_BASE_URL:-https://api.bankofbaroda.co.in}
+      
+      # Service URLs
+      FINANCE_SERVICE_URL: http://finance-service:3001
+      PROCUREMENT_SERVICE_URL: http://procurement-service:3002
+      CRM_SERVICE_URL: http://crm-service:3003
+      AUDIT_SERVICE_URL: http://audit-service:3004
+      TALLY_SYNC_SERVICE_URL: http://tally-sync-service:3005
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Finance Service
+  finance-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.finance
+    container_name: apent-finance-service
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      SERVICE_NAME: finance
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      DATABASE_REPLICA_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Indian Business Configuration
+      DEFAULT_CURRENCY: INR
+      DEFAULT_LOCALE: en-IN
+      GST_STANDARD_RATE: 18
+      GST_REDUCED_RATE: 5
+      TDS_PROFESSIONAL_RATE: 10
+      
+      # Banking Integration
+      BANK_OF_BARODA_CLIENT_ID: ${BOB_CLIENT_ID:-}
+      BANK_OF_BARODA_CLIENT_SECRET: ${BOB_CLIENT_SECRET:-}
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Procurement Service
+  procurement-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.procurement
+    container_name: apent-procurement-service
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    ports:
+      - "3002:3002"
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      SERVICE_NAME: procurement
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      DATABASE_REPLICA_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Indian Business Configuration
+      DEFAULT_CURRENCY: INR
+      DEFAULT_LOCALE: en-IN
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # CRM Service
+  crm-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.crm
+    container_name: apent-crm-service
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      SERVICE_NAME: crm
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      DATABASE_REPLICA_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Indian Business Configuration
+      DEFAULT_CURRENCY: INR
+      DEFAULT_LOCALE: en-IN
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Audit Service
+  audit-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.audit
+    container_name: apent-audit-service
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    ports:
+      - "3004:3004"
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      SERVICE_NAME: audit
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      DATABASE_REPLICA_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Tally Sync Service
+  tally-sync-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.tally-sync
+    container_name: apent-tally-sync-service
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    ports:
+      - "3005:3005"
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      SERVICE_NAME: tally-sync
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Tally Configuration
+      TALLY_HOST: ${TALLY_HOST:-localhost}
+      TALLY_PORT: ${TALLY_PORT:-9000}
+      TALLY_COMPANY: ${TALLY_COMPANY:-Default Company}
+      TALLY_XML_GATEWAY_URL: ${TALLY_XML_GATEWAY_URL:-http://localhost:9000}
+      TALLY_ODBC_CONNECTION: ${TALLY_ODBC_CONNECTION:-Driver={Tally ODBC Driver};Server=localhost;Port=9000}
+      
+      # Sync Configuration
+      SYNC_INTERVAL_MINUTES: ${SYNC_INTERVAL_MINUTES:-15}
+      SYNC_BATCH_SIZE: ${SYNC_BATCH_SIZE:-100}
+      SYNC_TIMEOUT_SECONDS: ${SYNC_TIMEOUT_SECONDS:-300}
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+      - tally_sync_data:/usr/src/app/data
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+
+  # Worker Queue Processor
+  worker-queue:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: apent-worker-queue
+    restart: unless-stopped
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      SERVICE_NAME: worker-queue
+      
+      # Database Configuration
+      DATABASE_URL: postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent
+      
+      # Redis Configuration
+      REDIS_QUEUE_URL: redis://redis-queue:6379
+      
+      # Queue Configuration
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
+      MAX_RETRY_ATTEMPTS: ${MAX_RETRY_ATTEMPTS:-3}
+      
+      # Service URLs for job processing
+      FINANCE_SERVICE_URL: http://finance-service:3001
+      PROCUREMENT_SERVICE_URL: http://procurement-service:3002
+      CRM_SERVICE_URL: http://crm-service:3003
+      AUDIT_SERVICE_URL: http://audit-service:3004
+      TALLY_SYNC_SERVICE_URL: http://tally-sync-service:3005
+      
+    volumes:
+      - ./logs:/usr/src/app/logs
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(0)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_primary_data:
+    driver: local
+  postgres_replica_data:
+    driver: local
+  redis_data:
+    driver: local
+  redis_queue_data:
+    driver: local
+  tally_sync_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  loki_data:
+    driver: local
+  tempo_data:
+    driver: local
+
+  # Monitoring Services
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: apent-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/prometheus/alerts:/etc/prometheus/alerts
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: apent-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: false
+      GF_SERVER_ROOT_URL: http://localhost:3000/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: true
+      GF_DATABASE_TYPE: postgres
+      GF_DATABASE_HOST: postgres-primary:5432
+      GF_DATABASE_NAME: grafana
+      GF_DATABASE_USER: grafana_user
+      GF_DATABASE_PASSWORD: ${GRAFANA_DB_PASSWORD:-grafana_password}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/grafana.ini:/etc/grafana/grafana.ini
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards
+    depends_on:
+      - postgres-primary
+      - prometheus
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  loki:
+    image: grafana/loki:latest
+    container_name: apent-loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/local-config.yaml
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: apent-promtail
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/loki/promtail.yml:/etc/promtail/config.yml
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./logs:/app/logs:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    networks:
+      - apent-network
+
+  tempo:
+    image: grafana/tempo:latest
+    container_name: apent-tempo
+    restart: unless-stopped
+    ports:
+      - "3200:3200"   # Tempo HTTP
+      - "14268:14268" # Jaeger ingest
+      - "9095:9095"   # Tempo gRPC
+    volumes:
+      - tempo_data:/tmp/tempo
+    command:
+      - "-config.file=/etc/tempo.yaml"
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3200/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: apent-alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+      - '--web.route-prefix=/'
+    networks:
+      - apent-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9093/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Node Exporter for system metrics
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: apent-node-exporter
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.ignored-mount-points=^/(sys|proc|dev|host|etc)($$|/)'
+    networks:
+      - apent-network
+
+  # cAdvisor for container metrics
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: apent-cadvisor
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:rw
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    networks:
+      - apent-network
+
+  # PostgreSQL Exporter
+  postgres-exporter-primary:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: apent-postgres-exporter-primary
+    restart: unless-stopped
+    ports:
+      - "9187:9187"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-primary:5432/apent?sslmode=disable"
+    depends_on:
+      - postgres-primary
+    networks:
+      - apent-network
+
+  postgres-exporter-replica:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: apent-postgres-exporter-replica
+    restart: unless-stopped
+    ports:
+      - "9188:9187"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://apent_user:${POSTGRES_PASSWORD:-secure_password_change_me}@postgres-replica:5432/apent?sslmode=disable"
+    depends_on:
+      - postgres-replica
+    networks:
+      - apent-network
+
+  # Redis Exporter
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: apent-redis-exporter
+    restart: unless-stopped
+    ports:
+      - "9121:9121"
+    environment:
+      REDIS_ADDR: "redis://redis-service:6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_password}
+    depends_on:
+      - redis-service
+    networks:
+      - apent-network
+
+  redis-queue-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: apent-redis-queue-exporter
+    restart: unless-stopped
+    ports:
+      - "9122:9121"
+    environment:
+      REDIS_ADDR: "redis://redis-queue-service:6379"
+      REDIS_PASSWORD: ${REDIS_QUEUE_PASSWORD:-redis_queue_password}
+    depends_on:
+      - redis-queue-service
+    networks:
+      - apent-network
+
+volumes:
+  postgres_primary_data:
+    driver: local
+  postgres_replica_data:
+    driver: local
+  redis_data:
+    driver: local
+  redis_queue_data:
+    driver: local
+  tally_sync_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  loki_data:
+    driver: local
+
+networks:
+  apent-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

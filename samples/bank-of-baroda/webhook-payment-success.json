@@ -1,0 +1,40 @@
+{
+  "eventType": "PAYMENT_STATUS_UPDATE",
+  "timestamp": "2025-02-04T14:35:22.123Z",
+  "signature": "sha256=a1b2c3d4e5f6789abc123def456ghi789jkl012mno345pqr678stu901vwx234yz",
+  "clientId": "APENT_CORP_001",
+  "version": "1.0",
+  "data": {
+    "txnId": "PAY_20250204_001234",
+    "bankTxnId": "BOB2025020414352201234",
+    "status": "SUCCESS",
+    "statusDescription": "Payment processed successfully",
+    "amount": 125000.00,
+    "currency": "INR",
+    "paymentMethod": "NEFT",
+    "processedAt": "2025-02-04T14:35:20.000Z",
+    "utrNumber": "N025040412345678",
+    "charges": {
+      "processingFee": 5.00,
+      "gst": 0.90,
+      "totalCharges": 5.90
+    },
+    "beneficiary": {
+      "accountNumber": "****7890123456",
+      "accountName": "Acme Suppliers Pvt Ltd",
+      "ifscCode": "ICIC0000123",
+      "bankName": "ICICI Bank Ltd"
+    },
+    "remitter": {
+      "accountNumber": "****3210987654",
+      "accountName": "APEnt Technologies Pvt Ltd",
+      "ifscCode": "BARB0CORPOR"
+    },
+    "additionalInfo": {
+      "processingBank": "Bank of Baroda",
+      "clearingType": "NEFT",
+      "valueDate": "2025-02-04",
+      "reference": "PO-456-INV-789"
+    }
+  }
+}

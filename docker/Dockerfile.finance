@@ -1,0 +1,70 @@
+# Finance Service Dockerfile
+FROM node:18-alpine AS base
+
+# Install security updates and system dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S finance -u 1001
+
+# Copy package files
+COPY package*.json ./
+COPY apps/services/finance/package*.json ./apps/services/finance/
+COPY packages/*/package*.json ./packages/*/
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy source code
+COPY . .
+
+# Build the service
+RUN npm run build -w apps/services/finance
+
+# Remove dev dependencies
+RUN npm prune --production
+
+# Production stage
+FROM node:18-alpine AS production
+
+# Install runtime dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S finance -u 1001
+
+# Copy built application
+COPY --from=base --chown=finance:nodejs /usr/src/app/node_modules ./node_modules
+COPY --from=base --chown=finance:nodejs /usr/src/app/apps/services/finance/dist ./apps/services/finance/dist
+COPY --from=base --chown=finance:nodejs /usr/src/app/packages ./packages
+COPY --from=base --chown=finance:nodejs /usr/src/app/package*.json ./
+
+# Create logs directory
+RUN mkdir -p /usr/src/app/logs && chown -R finance:nodejs /usr/src/app/logs
+
+# Switch to non-root user
+USER finance
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:3001/health || exit 1
+
+# Expose port
+EXPOSE 3001
+
+# Start the service
+CMD ["dumb-init", "node", "apps/services/finance/dist/index.js"]

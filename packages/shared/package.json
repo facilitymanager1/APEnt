@@ -1,0 +1,25 @@
+{
+  "name": "@apent/shared",
+  "version": "1.0.0",
+  "description": "Shared utilities and types for APEnt monorepo",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "test": "echo 'No tests configured for shared package yet'",
+    "test:watch": "echo 'No tests configured for shared package yet'"
+  },
+  "dependencies": {
+    "lodash": "^4.17.21",
+    "uuid": "^9.0.1",
+    "date-fns": "^2.30.0"
+  },
+  "devDependencies": {
+    "@types/lodash": "^4.14.202",
+    "@types/uuid": "^9.0.7"
+  }
+}
+
+

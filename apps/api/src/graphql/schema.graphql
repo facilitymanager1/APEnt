@@ -1,0 +1,929 @@
+# APEnt GraphQL Schema for Customer Health Analysis
+
+## Overview
+This GraphQL schema provides comprehensive customer health analysis capabilities, including order history, payment patterns, and incentive eligibility. It's designed to support business intelligence, risk assessment, and customer relationship management.
+
+---
+
+## GraphQL Schema Definition
+
+```graphql
+# =====================================================
+# SCALAR TYPES
+# =====================================================
+
+scalar Date
+scalar DateTime
+scalar Decimal
+scalar UUID
+scalar JSON
+
+# =====================================================
+# CUSTOMER HEALTH ANALYSIS
+# =====================================================
+
+type Query {
+  # Primary customer health query
+  customerHealth(
+    customerId: UUID!
+    includePredictions: Boolean = false
+    includeRecommendations: Boolean = true
+    dateRange: DateRange
+  ): CustomerHealth!
+  
+  # Batch customer health analysis
+  customerHealthBatch(
+    customerIds: [UUID!]!
+    limit: Int = 50
+    filters: CustomerHealthFilters
+  ): [CustomerHealth!]!
+  
+  # Customer health trends over time
+  customerHealthTrends(
+    customerId: UUID!
+    period: Period = MONTHLY
+    months: Int = 12
+  ): [CustomerHealthSnapshot!]!
+  
+  # Health-based customer segmentation
+  customerSegmentation(
+    healthCategory: HealthCategory
+    riskThreshold: Int = 70
+    limit: Int = 100
+    orderBy: CustomerOrderBy = HEALTH_SCORE_DESC
+  ): CustomerSegmentationResult!
+}
+
+# =====================================================
+# CUSTOMER HEALTH TYPE
+# =====================================================
+
+type CustomerHealth {
+  # Basic customer information
+  customer: Customer!
+  
+  # Health scoring
+  healthScore: HealthScore!
+  
+  # Order analysis
+  orderHistory: OrderHistory!
+  
+  # Payment analysis
+  paymentAnalysis: PaymentAnalysis!
+  
+  # Incentive eligibility
+  incentiveEligibility: IncentiveEligibility!
+  
+  # Risk assessment
+  riskAssessment: RiskAssessment!
+  
+  # Recommendations
+  recommendations: [Recommendation!]!
+  
+  # Metadata
+  calculatedAt: DateTime!
+  calculationVersion: String!
+  dataFreshness: DataFreshness!
+}
+
+# =====================================================
+# CUSTOMER INFORMATION
+# =====================================================
+
+type Customer {
+  id: UUID!
+  customerCode: String!
+  name: String!
+  legalName: String
+  customerType: CustomerType!
+  industry: String
+  status: CustomerStatus!
+  
+  # Contact information
+  primaryContact: ContactInfo
+  addresses: [Address!]!
+  
+  # Financial profile
+  creditLimit: Decimal
+  paymentTerms: Int
+  currency: String!
+  
+  # CRM data
+  leadSource: String
+  assignedSalesRep: User
+  customerSince: Date
+  lastOrderDate: Date
+  totalOrdersCount: Int!
+  totalOrderValue: Decimal!
+  
+  # Metadata
+  tags: [String!]!
+  metadata: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+# =====================================================
+# HEALTH SCORING
+# =====================================================
+
+type HealthScore {
+  # Overall health score (0-100)
+  overall: Int!
+  healthCategory: HealthCategory!
+  
+  # Component scores (0-100 each)
+  paymentBehavior: Int!
+  orderFrequency: Int!
+  orderValue: Int!
+  productDiversity: Int!
+  engagement: Int!
+  growthTrend: Int!
+  
+  # Score breakdown with weights
+  scoreBreakdown: [ScoreComponent!]!
+  
+  # Historical comparison
+  previousScore: Int
+  scoreChange: Int
+  scoreTrend: ScoreTrend!
+}
+
+type ScoreComponent {
+  component: String!
+  score: Int!
+  weight: Decimal!
+  contributionPoints: Decimal!
+  benchmarkPercentile: Int
+  trendDirection: TrendDirection!
+}
+
+# =====================================================
+# ORDER HISTORY ANALYSIS
+# =====================================================
+
+type OrderHistory {
+  # Summary statistics
+  summary: OrderSummary!
+  
+  # Recent orders
+  recentOrders(limit: Int = 10): [Order!]!
+  
+  # Order patterns
+  patterns: OrderPatterns!
+  
+  # Product analysis
+  productAnalysis: ProductAnalysis!
+  
+  # Seasonal trends
+  seasonalTrends: [SeasonalTrend!]!
+}
+
+type OrderSummary {
+  # Time periods
+  last30Days: OrderPeriodSummary!
+  last90Days: OrderPeriodSummary!
+  last365Days: OrderPeriodSummary!
+  
+  # Lifetime totals
+  lifetimeTotalOrders: Int!
+  lifetimeTotalValue: Decimal!
+  averageOrderValue: Decimal!
+  largestOrder: Decimal!
+  
+  # Frequency metrics
+  orderFrequency: Decimal! # orders per month
+  daysSinceLastOrder: Int!
+  longestGapBetweenOrders: Int!
+}
+
+type OrderPeriodSummary {
+  orderCount: Int!
+  totalValue: Decimal!
+  averageValue: Decimal!
+  growthRate: Decimal # compared to previous period
+}
+
+type OrderPatterns {
+  # Timing patterns
+  preferredDayOfWeek: String
+  preferredTimeOfMonth: String # early, mid, late
+  averageDaysBetweenOrders: Decimal
+  
+  # Value patterns
+  orderValueTrend: TrendDirection!
+  orderValueVolatility: Decimal # coefficient of variation
+  
+  # Behavior patterns
+  repeatPurchaseRate: Decimal! # percentage of repeat products
+  bulkOrderTendency: Decimal! # tendency to place large orders
+  urgencyPattern: String # rush, planned, seasonal
+}
+
+type ProductAnalysis {
+  # Diversity metrics
+  totalProductsOrdered: Int!
+  uniqueCategoriesPurchased: Int!
+  categoryDiversityIndex: Decimal! # Shannon diversity index
+  
+  # Top purchases
+  topProducts(limit: Int = 5): [ProductUsage!]!
+  topCategories(limit: Int = 5): [CategoryUsage!]!
+  
+  # Purchase behavior
+  newProductAdoptionRate: Decimal!
+  brandLoyaltyScore: Int! # 0-100
+  priceSenesitivityIndex: Decimal!
+}
+
+# =====================================================
+# PAYMENT ANALYSIS
+# =====================================================
+
+type PaymentAnalysis {
+  # Timeliness metrics
+  paymentTimeliness: PaymentTimeliness!
+  
+  # Payment methods
+  paymentMethods: [PaymentMethodUsage!]!
+  
+  # Payment patterns
+  paymentPatterns: PaymentPatterns!
+  
+  # Risk indicators
+  paymentRiskIndicators: PaymentRiskIndicators!
+  
+  # Credit analysis
+  creditAnalysis: CreditAnalysis!
+}
+
+type PaymentTimeliness {
+  # Average payment delays
+  averagePaymentDelay: Decimal! # days
+  medianPaymentDelay: Decimal! # days
+  
+  # Payment performance by period
+  last30Days: PaymentPerformance!
+  last90Days: PaymentPerformance!
+  last365Days: PaymentPerformance!
+  
+  # Payment reliability
+  onTimePaymentRate: Decimal! # percentage
+  earlyPaymentRate: Decimal! # percentage
+  latePaymentRate: Decimal! # percentage
+  
+  # Trends
+  paymentBehaviorTrend: TrendDirection!
+  improvementScore: Int! # 0-100, higher = improving
+}
+
+type PaymentPerformance {
+  totalInvoices: Int!
+  paidInvoices: Int!
+  pendingInvoices: Int!
+  overdueInvoices: Int!
+  averageDelayDays: Decimal!
+  worstDelayDays: Int!
+  paymentScore: Int! # 0-100
+}
+
+type PaymentPatterns {
+  # Timing patterns
+  preferredPaymentDay: Int # day of month
+  paymentCyclePattern: String # monthly, bi-weekly, irregular
+  
+  # Amount patterns
+  partialPaymentTendency: Decimal! # percentage of partial payments
+  disputeRate: Decimal! # percentage of disputed payments
+  
+  # Method preferences
+  preferredPaymentMethod: String!
+  paymentMethodDiversity: Int! # number of different methods used
+}
+
+type PaymentRiskIndicators {
+  # Current risk scores
+  paymentRiskScore: Int! # 0-100, higher = riskier
+  creditRiskScore: Int! # 0-100, higher = riskier
+  
+  # Risk factors
+  riskFactors: [RiskFactor!]!
+  
+  # Warning signals
+  warningSignals: [WarningSignal!]!
+  
+  # Collections history
+  collectionsHistory: CollectionsHistory!
+}
+
+# =====================================================
+# INCENTIVE ELIGIBILITY
+# =====================================================
+
+type IncentiveEligibility {
+  # Current eligibility status
+  overallEligibility: EligibilityStatus!
+  
+  # Available schemes
+  availableSchemes: [IncentiveSchemeEligibility!]!
+  
+  # Referral opportunities
+  referralOpportunities: ReferralOpportunities!
+  
+  # Historical incentives
+  incentiveHistory: IncentiveHistory!
+  
+  # Projected incentives
+  projectedIncentives: [ProjectedIncentive!]!
+}
+
+type IncentiveSchemeEligibility {
+  scheme: IncentiveScheme!
+  eligibilityStatus: EligibilityStatus!
+  eligibilityReasons: [String!]!
+  
+  # Qualification progress
+  qualificationProgress: [QualificationCriteria!]!
+  
+  # Potential earnings
+  potentialEarnings: PotentialEarnings!
+  
+  # Actions needed
+  actionsNeeded: [ActionItem!]!
+}
+
+type ReferralOpportunities {
+  # Referral eligibility
+  canMakeReferrals: Boolean!
+  activeReferralCode: String
+  
+  # Referral performance
+  totalReferralsMade: Int!
+  successfulReferrals: Int!
+  referralConversionRate: Decimal!
+  
+  # Referral earnings
+  totalReferralEarnings: Decimal!
+  pendingReferralEarnings: Decimal!
+  
+  # Opportunities
+  potentialReferralTargets: [ReferralTarget!]!
+}
+
+# =====================================================
+# RISK ASSESSMENT
+# =====================================================
+
+type RiskAssessment {
+  # Overall risk profile
+  overallRiskScore: Int! # 0-100, higher = riskier
+  riskCategory: RiskCategory!
+  
+  # Risk components
+  churnRisk: ChurnRisk!
+  paymentRisk: PaymentRisk!
+  creditRisk: CreditRisk!
+  
+  # Risk factors
+  riskFactors: [RiskFactor!]!
+  
+  # Mitigation recommendations
+  mitigationStrategies: [MitigationStrategy!]!
+  
+  # Risk monitoring
+  monitoringAlerts: [RiskAlert!]!
+}
+
+type ChurnRisk {
+  churnProbability: Decimal! # 0-1, probability of churning in next 90 days
+  churnRiskScore: Int! # 0-100
+  churnIndicators: [ChurnIndicator!]!
+  retentionRecommendations: [RetentionStrategy!]!
+  timeToLikelyChurn: Int # estimated days
+}
+
+# =====================================================
+# SUPPORTING TYPES
+# =====================================================
+
+type Order {
+  id: UUID!
+  orderNumber: String!
+  orderDate: Date!
+  totalAmount: Decimal!
+  status: OrderStatus!
+  
+  # Line items summary
+  itemCount: Int!
+  uniqueProductCount: Int!
+  
+  # Key metrics for this order
+  isLargeOrder: Boolean! # above customer's average
+  isRushOrder: Boolean!
+  profitMargin: Decimal
+}
+
+type User {
+  id: UUID!
+  name: String!
+  email: String!
+  role: String!
+}
+
+type IncentiveScheme {
+  id: UUID!
+  name: String!
+  description: String
+  schemeType: IncentiveSchemeType!
+  status: SchemeStatus!
+  validFrom: Date!
+  validTo: Date
+}
+
+type Recommendation {
+  type: RecommendationType!
+  priority: Priority!
+  title: String!
+  description: String!
+  actionItems: [ActionItem!]!
+  expectedImpact: String!
+  implementationEffort: ImplementationEffort!
+  category: RecommendationCategory!
+}
+
+type ActionItem {
+  description: String!
+  assignedTo: String
+  dueDate: Date
+  status: ActionStatus!
+  estimatedHours: Int
+}
+
+# =====================================================
+# ENUMS
+# =====================================================
+
+enum CustomerType {
+  INDIVIDUAL
+  BUSINESS
+  GOVERNMENT
+  NON_PROFIT
+}
+
+enum CustomerStatus {
+  ACTIVE
+  INACTIVE
+  PROSPECT
+  BLOCKED
+}
+
+enum HealthCategory {
+  EXCELLENT
+  GOOD
+  FAIR
+  POOR
+  AT_RISK
+}
+
+enum ScoreTrend {
+  IMPROVING
+  STABLE
+  DECLINING
+}
+
+enum TrendDirection {
+  UP
+  DOWN
+  STABLE
+  VOLATILE
+}
+
+enum EligibilityStatus {
+  ELIGIBLE
+  PARTIALLY_ELIGIBLE
+  NOT_ELIGIBLE
+  UNDER_REVIEW
+}
+
+enum RiskCategory {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum RecommendationType {
+  PAYMENT_IMPROVEMENT
+  ORDER_GROWTH
+  PRODUCT_EXPANSION
+  RISK_MITIGATION
+  INCENTIVE_OPTIMIZATION
+  RELATIONSHIP_BUILDING
+}
+
+enum RecommendationCategory {
+  FINANCE
+  SALES
+  CUSTOMER_SUCCESS
+  RISK_MANAGEMENT
+  MARKETING
+}
+
+enum ImplementationEffort {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum ActionStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum OrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  ACKNOWLEDGED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  COMPLETED
+  CANCELLED
+}
+
+enum IncentiveSchemeType {
+  SALES_COMMISSION
+  TARGET_BONUS
+  PROFIT_SHARING
+  PERFORMANCE_BONUS
+  REFERRAL_BONUS
+}
+
+enum SchemeStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+  EXPIRED
+}
+
+enum Period {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  ANNUALLY
+}
+
+enum CustomerOrderBy {
+  NAME_ASC
+  NAME_DESC
+  HEALTH_SCORE_ASC
+  HEALTH_SCORE_DESC
+  TOTAL_VALUE_ASC
+  TOTAL_VALUE_DESC
+  LAST_ORDER_DATE_ASC
+  LAST_ORDER_DATE_DESC
+}
+
+# =====================================================
+# INPUT TYPES
+# =====================================================
+
+input DateRange {
+  from: Date!
+  to: Date!
+}
+
+input CustomerHealthFilters {
+  healthCategories: [HealthCategory!]
+  riskCategories: [RiskCategory!]
+  customerTypes: [CustomerType!]
+  industries: [String!]
+  minHealthScore: Int
+  maxHealthScore: Int
+  minTotalValue: Decimal
+  maxTotalValue: Decimal
+  hasOrdersInPeriod: DateRange
+  paymentDelayThreshold: Int
+}
+
+# =====================================================
+# ADDITIONAL TYPES
+# =====================================================
+
+type ContactInfo {
+  name: String!
+  email: String
+  phone: String
+}
+
+type Address {
+  type: String!
+  street: String!
+  city: String!
+  state: String!
+  country: String!
+  postalCode: String!
+}
+
+type DataFreshness {
+  ordersLastUpdated: DateTime!
+  paymentsLastUpdated: DateTime!
+  customerDataLastUpdated: DateTime!
+  healthScoreLastCalculated: DateTime!
+}
+
+type CustomerHealthSnapshot {
+  date: Date!
+  healthScore: Int!
+  healthCategory: HealthCategory!
+  orderCount: Int!
+  totalValue: Decimal!
+  paymentDelay: Decimal!
+}
+
+type CustomerSegmentationResult {
+  totalCustomers: Int!
+  customers: [Customer!]!
+  segmentStatistics: SegmentStatistics!
+}
+
+type SegmentStatistics {
+  averageHealthScore: Decimal!
+  averageOrderValue: Decimal!
+  averagePaymentDelay: Decimal!
+  churnRiskDistribution: [RiskDistribution!]!
+}
+
+type RiskDistribution {
+  category: RiskCategory!
+  count: Int!
+  percentage: Decimal!
+}
+
+type SeasonalTrend {
+  month: Int!
+  year: Int!
+  orderCount: Int!
+  totalValue: Decimal!
+  averageValue: Decimal!
+  seasonalIndex: Decimal! # relative to annual average
+}
+
+type ProductUsage {
+  productId: UUID!
+  productName: String!
+  orderCount: Int!
+  totalQuantity: Decimal!
+  totalValue: Decimal!
+  lastOrderDate: Date!
+}
+
+type CategoryUsage {
+  categoryName: String!
+  orderCount: Int!
+  totalValue: Decimal!
+  productCount: Int!
+  penetrationRate: Decimal! # percentage of category products purchased
+}
+
+type PaymentMethodUsage {
+  method: String!
+  usageCount: Int!
+  totalAmount: Decimal!
+  averageAmount: Decimal!
+  preferenceRank: Int!
+}
+
+type CreditAnalysis {
+  creditScore: Int! # internal credit score 0-100
+  creditLimit: Decimal!
+  creditUtilization: Decimal! # percentage of limit used
+  creditHistory: CreditHistory!
+  creditRecommendations: [CreditRecommendation!]!
+}
+
+type CreditHistory {
+  accountAge: Int! # days since first transaction
+  totalCreditExtended: Decimal!
+  totalCreditRepaid: Decimal!
+  defaultCount: Int!
+  restructuredPaymentCount: Int!
+}
+
+type CreditRecommendation {
+  type: CreditRecommendationType!
+  description: String!
+  suggestedAction: String!
+  impact: String!
+}
+
+type CollectionsHistory {
+  totalCollectionsCases: Int!
+  activeCollectionsCases: Int!
+  averageCollectionTime: Int! # days
+  collectionSuccessRate: Decimal!
+  lastCollectionDate: Date
+}
+
+type RiskFactor {
+  factor: String!
+  severity: Severity!
+  description: String!
+  contributionScore: Int! # contribution to overall risk score
+  detectedAt: DateTime!
+}
+
+type WarningSignal {
+  signal: String!
+  severity: Severity!
+  description: String!
+  firstDetected: DateTime!
+  lastOccurrence: DateTime!
+  frequency: Int! # occurrences in last 30 days
+}
+
+type IncentiveHistory {
+  totalEarned: Decimal!
+  totalPaid: Decimal!
+  pendingAmount: Decimal!
+  schemeParticipation: [SchemeParticipation!]!
+  recentPayouts: [IncentivePayout!]!
+}
+
+type SchemeParticipation {
+  scheme: IncentiveScheme!
+  participationStart: Date!
+  participationEnd: Date
+  totalEarned: Decimal!
+  qualificationRate: Decimal! # percentage of time qualified
+}
+
+type IncentivePayout {
+  id: UUID!
+  payoutNumber: String!
+  scheme: IncentiveScheme!
+  amount: Decimal!
+  payoutDate: Date!
+  status: PayoutStatus!
+}
+
+type ProjectedIncentive {
+  scheme: IncentiveScheme!
+  projectedAmount: Decimal!
+  confidence: Decimal! # 0-1, confidence in projection
+  projectionPeriod: String!
+  assumptionBasis: String!
+}
+
+type QualificationCriteria {
+  criterion: String!
+  currentValue: String!
+  requiredValue: String!
+  progressPercentage: Int! # 0-100
+  onTrack: Boolean!
+}
+
+type PotentialEarnings {
+  minimumEarning: Decimal!
+  expectedEarning: Decimal!
+  maximumEarning: Decimal!
+  earningPeriod: String!
+  assumptions: [String!]!
+}
+
+type ReferralTarget {
+  industry: String!
+  companySize: String!
+  estimatedValue: Decimal!
+  conversionProbability: Decimal!
+  referralIncentive: Decimal!
+}
+
+type PaymentRisk {
+  riskScore: Int! # 0-100
+  riskFactors: [PaymentRiskFactor!]!
+  riskTrend: TrendDirection!
+  mitigationActions: [String!]!
+}
+
+type PaymentRiskFactor {
+  factor: String!
+  impact: Severity!
+  description: String!
+  recommendation: String!
+}
+
+type CreditRisk {
+  creditRiskScore: Int! # 0-100
+  defaultProbability: Decimal! # 0-1
+  exposureAmount: Decimal!
+  riskMitigants: [RiskMitigant!]!
+}
+
+type RiskMitigant {
+  type: String!
+  description: String!
+  effectivenessScore: Int! # 0-100
+}
+
+type ChurnIndicator {
+  indicator: String!
+  strength: Severity!
+  description: String!
+  timeSinceDetected: Int! # days
+}
+
+type RetentionStrategy {
+  strategy: String!
+  description: String!
+  estimatedEffectiveness: Int! # 0-100
+  implementationCost: ImplementationCost!
+  timeline: String!
+}
+
+type MitigationStrategy {
+  strategy: String!
+  description: String!
+  priority: Priority!
+  estimatedImpact: String!
+  resources: [String!]!
+}
+
+type RiskAlert {
+  alertType: String!
+  severity: Severity!
+  message: String!
+  triggeredAt: DateTime!
+  acknowledged: Boolean!
+  actionRequired: Boolean!
+}
+
+enum PayoutStatus {
+  CALCULATED
+  APPROVED
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ImplementationCost {
+  LOW
+  MEDIUM
+  HIGH
+  VERY_HIGH
+}
+
+enum CreditRecommendationType {
+  LIMIT_INCREASE
+  LIMIT_DECREASE
+  PAYMENT_PLAN
+  SECURITY_REQUIREMENT
+  COLLECTIONS_ESCALATION
+}
+```
+
+---
+
+## Schema Features
+
+### 🎯 **Comprehensive Customer Analysis**
+- **360-degree customer view** with health scoring, order patterns, and payment behavior
+- **Multi-dimensional risk assessment** including churn, payment, and credit risks
+- **Incentive eligibility tracking** with qualification progress and earnings projections
+- **Actionable recommendations** with priority-based action items
+
+### 📊 **Advanced Analytics Support**
+- **Time-series health tracking** for trend analysis
+- **Segmentation capabilities** for customer grouping and analysis  
+- **Predictive elements** including churn probability and projected incentives
+- **Benchmarking support** with percentile rankings and industry comparisons
+
+### 🔍 **Flexible Querying**
+- **Batch operations** for analyzing multiple customers efficiently
+- **Configurable filters** for targeted analysis
+- **Nested data relationships** preserving referential integrity
+- **Performance optimization** through selective field fetching
+
+### 🛡️ **Risk Management Integration**
+- **Real-time risk scoring** across multiple dimensions
+- **Warning signal detection** with severity classification
+- **Mitigation strategy suggestions** with implementation guidance
+- **Collections and credit history** for comprehensive risk assessment

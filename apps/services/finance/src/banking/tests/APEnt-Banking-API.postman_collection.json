@@ -1,0 +1,543 @@
+{
+  "info": {
+    "name": "APEnt Banking API",
+    "description": "Multi-provider banking system with HDFC primary and BoB fallback",
+    "version": "1.0.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{auth_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Set common headers",
+          "pm.request.headers.add({",
+          "  key: 'Content-Type',",
+          "  value: 'application/json'",
+          "});",
+          "",
+          "pm.request.headers.add({",
+          "  key: 'x-user-id',",
+          "  value: pm.environment.get('user_id') || 'test-user'",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3002",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "test-user-123",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "System Health & Info",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Banking Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "health"]
+            }
+          }
+        },
+        {
+          "name": "Banking Statistics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/stats",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "stats"]
+            }
+          }
+        },
+        {
+          "name": "Transaction History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/transactions?limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "transactions"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "provider",
+                  "value": "HDFC",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "SUCCESS",
+                  "disabled": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payment Operations",
+      "item": [
+        {
+          "name": "Initiate NEFT Payment (Auto Route)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000.50,\n  \"mode\": \"NEFT\",\n  \"beneficiary\": {\n    \"name\": \"ACME Corp Ltd\",\n    \"account\": \"1234567890123456\",\n    \"ifsc\": \"HDFC0001234\"\n  },\n  \"purpose\": \"Vendor Payment\",\n  \"narration\": \"Payment for services - Invoice #INV001\",\n  \"customerRef\": \"PAY_{{$timestamp}}\",\n  \"urgency\": \"NORMAL\",\n  \"metadata\": {\n    \"invoiceId\": \"INV001\",\n    \"department\": \"Procurement\",\n    \"approvedBy\": \"John Doe\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Initiate RTGS Payment (Force HDFC)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 250000.00,\n  \"mode\": \"RTGS\",\n  \"beneficiary\": {\n    \"name\": \"Tech Solutions Pvt Ltd\",\n    \"account\": \"9876543210987654\",\n    \"ifsc\": \"HDFC0004567\"\n  },\n  \"purpose\": \"Purchase Payment\",\n  \"narration\": \"Equipment purchase - PO #PO001\",\n  \"customerRef\": \"RTGS_{{$timestamp}}\",\n  \"urgency\": \"HIGH\",\n  \"forceProvider\": \"HDFC\",\n  \"valueDate\": \"2024-01-15\",\n  \"metadata\": {\n    \"poNumber\": \"PO001\",\n    \"category\": \"Equipment\",\n    \"approvedBy\": \"Jane Smith\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Initiate IMPS Payment (Force BoB)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1500.25,\n  \"mode\": \"IMPS\",\n  \"beneficiary\": {\n    \"name\": \"Quick Services\",\n    \"account\": \"1122334455667788\",\n    \"ifsc\": \"BARB0VIJAYA\"\n  },\n  \"purpose\": \"Urgent Payment\",\n  \"narration\": \"Emergency repair services\",\n  \"customerRef\": \"IMPS_{{$timestamp}}\",\n  \"urgency\": \"HIGH\",\n  \"forceProvider\": \"BOB\",\n  \"metadata\": {\n    \"requestType\": \"Emergency\",\n    \"department\": \"Operations\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Get Payment Status by Customer Ref",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments/status?customerRef=PAY_1641123456",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments", "status"],
+              "query": [
+                {
+                  "key": "customerRef",
+                  "value": "PAY_1641123456"
+                },
+                {
+                  "key": "provider",
+                  "value": "HDFC",
+                  "disabled": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Payment Status by Provider Ref",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments/status?providerRef=HDFC123456789&provider=HDFC",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments", "status"],
+              "query": [
+                {
+                  "key": "providerRef",
+                  "value": "HDFC123456789"
+                },
+                {
+                  "key": "provider",
+                  "value": "HDFC"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Virtual Account Operations",
+      "item": [
+        {
+          "name": "Create Virtual Account (Auto Route)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerName\": \"ACME Corporation\",\n  \"customerRef\": \"CUST_{{$timestamp}}\",\n  \"amount\": 10000.00,\n  \"description\": \"Collection for Invoice #INV001\",\n  \"validUntil\": \"2024-06-30T23:59:59Z\",\n  \"allowPartialPayments\": true,\n  \"maxPayments\": 5,\n  \"notificationUrls\": [\n    \"https://webhook.site/your-webhook-url\",\n    \"https://api.yourcompany.com/webhooks/virtual-account\"\n  ],\n  \"metadata\": {\n    \"invoiceId\": \"INV001\",\n    \"customerType\": \"Corporate\",\n    \"salesRep\": \"Alice Johnson\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/virtual-accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "virtual-accounts"]
+            }
+          }
+        },
+        {
+          "name": "Create Virtual Account (Force HDFC)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerName\": \"Tech Startup Ltd\",\n  \"customerRef\": \"STARTUP_{{$timestamp}}\",\n  \"description\": \"Subscription Payment Collection\",\n  \"validUntil\": \"2024-12-31T23:59:59Z\",\n  \"allowPartialPayments\": false,\n  \"maxPayments\": 1,\n  \"forceProvider\": \"HDFC\",\n  \"notificationUrls\": [\n    \"https://api.techstartup.com/payments/webhook\"\n  ],\n  \"metadata\": {\n    \"plan\": \"Premium\",\n    \"period\": \"Annual\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/virtual-accounts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "virtual-accounts"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Account & Statement Operations",
+      "item": [
+        {
+          "name": "Get Account Balance (Auto Route)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/balance/1234567890123456",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "balance", "1234567890123456"]
+            }
+          }
+        },
+        {
+          "name": "Get Account Balance (Force BoB)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/balance/9876543210987654?forceProvider=BOB",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "balance", "9876543210987654"],
+              "query": [
+                {
+                  "key": "forceProvider",
+                  "value": "BOB"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Fetch Account Statement (JSON)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accountNumber\": \"1234567890123456\",\n  \"fromDate\": \"2024-01-01\",\n  \"toDate\": \"2024-01-31\",\n  \"format\": \"JSON\",\n  \"includeNarration\": true,\n  \"transactionType\": \"CREDIT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/statements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "statements"]
+            }
+          }
+        },
+        {
+          "name": "Fetch Account Statement (PDF)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accountNumber\": \"9876543210987654\",\n  \"fromDate\": \"2024-01-01\",\n  \"toDate\": \"2024-01-31\",\n  \"format\": \"PDF\",\n  \"forceProvider\": \"HDFC\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/statements",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "statements"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tax Challan Operations",
+      "item": [
+        {
+          "name": "Create Advance Tax Challan",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challanType\": \"ADVANCE_TAX\",\n  \"taxType\": \"INCOME_TAX\",\n  \"amount\": 50000.00,\n  \"assessmentYear\": \"2024-25\",\n  \"panNumber\": \"ABCDE1234F\",\n  \"tanNumber\": \"MUMB12345A\",\n  \"address\": {\n    \"line1\": \"123 Business Complex\",\n    \"line2\": \"Sector 15\",\n    \"city\": \"Mumbai\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"400001\"\n  },\n  \"bankBranch\": \"Mumbai Main\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/tax-challans",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "tax-challans"]
+            }
+          }
+        },
+        {
+          "name": "Create TDS Challan",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"challanType\": \"TDS\",\n  \"taxType\": \"INCOME_TAX\",\n  \"amount\": 25000.00,\n  \"assessmentYear\": \"2024-25\",\n  \"panNumber\": \"XYZAB5678C\",\n  \"tanNumber\": \"PUNE67890B\",\n  \"address\": {\n    \"line1\": \"456 Corporate Tower\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411001\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/tax-challans",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "tax-challans"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhook Testing",
+      "item": [
+        {
+          "name": "HDFC Payment Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-provider",
+                "value": "HDFC",
+                "type": "text"
+              },
+              {
+                "key": "x-signature",
+                "value": "sha256=test-signature",
+                "type": "text"
+              },
+              {
+                "key": "x-hdfc-event",
+                "value": "payment.success",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"payment.success\",\n  \"eventId\": \"evt_hdfc_{{$timestamp}}\",\n  \"timestamp\": \"2024-01-15T10:30:00Z\",\n  \"data\": {\n    \"paymentId\": \"HDFC123456789\",\n    \"customerRef\": \"PAY_1641123456\",\n    \"amount\": 5000.50,\n    \"status\": \"SUCCESS\",\n    \"beneficiary\": {\n      \"name\": \"ACME Corp Ltd\",\n      \"account\": \"1234567890123456\",\n      \"ifsc\": \"HDFC0001234\"\n    },\n    \"processedAt\": \"2024-01-15T10:30:00Z\",\n    \"charges\": 2.50,\n    \"gst\": 0.45\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/banking",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "banking"]
+            }
+          }
+        },
+        {
+          "name": "BoB Virtual Account Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-provider",
+                "value": "BOB",
+                "type": "text"
+              },
+              {
+                "key": "x-signature",
+                "value": "sha256=bob-signature",
+                "type": "text"
+              },
+              {
+                "key": "x-bob-event",
+                "value": "virtual_account.payment_received",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"virtual_account.payment_received\",\n  \"eventId\": \"evt_bob_{{$timestamp}}\",\n  \"timestamp\": \"2024-01-15T11:00:00Z\",\n  \"data\": {\n    \"virtualAccountId\": \"BOB_VA_987654321\",\n    \"customerRef\": \"CUST_1641123456\",\n    \"amount\": 3000.00,\n    \"payerAccount\": \"9988776655443322\",\n    \"payerName\": \"Customer Corp\",\n    \"receivedAt\": \"2024-01-15T11:00:00Z\",\n    \"utrNumber\": \"BOB123456789UTR\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/banking",
+              "host": ["{{baseUrl}}"],
+              "path": ["webhooks", "banking"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Error Scenarios",
+      "item": [
+        {
+          "name": "Invalid Payment Amount",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": -1000,\n  \"mode\": \"NEFT\",\n  \"beneficiary\": {\n    \"name\": \"Test Corp\",\n    \"account\": \"123\",\n    \"ifsc\": \"INVALID\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Invalid Account Number",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/balance/123",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "balance", "123"]
+            }
+          }
+        },
+        {
+          "name": "Invalid Provider",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1000,\n  \"mode\": \"NEFT\",\n  \"beneficiary\": {\n    \"name\": \"Test Corp\",\n    \"account\": \"1234567890123456\",\n    \"ifsc\": \"HDFC0001234\"\n  },\n  \"forceProvider\": \"INVALID\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/banking/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "banking", "payments"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

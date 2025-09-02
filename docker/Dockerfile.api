@@ -1,0 +1,73 @@
+# Base Node.js image for backend services
+FROM node:18-alpine AS base
+
+# Install security updates
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S nextjs -u 1001
+
+# Copy package files
+COPY package*.json ./
+COPY apps/api/package*.json ./apps/api/
+COPY packages/*/package*.json ./packages/*/
+
+# Install dependencies
+RUN npm ci --only=production && npm cache clean --force
+
+# Copy source code
+COPY . .
+
+# Build the API
+RUN npm run build -w apps/api
+
+# Remove dev dependencies and source
+RUN npm prune --production
+
+# Production stage
+FROM node:18-alpine AS production
+
+# Install security updates and production dependencies
+RUN apk update && apk upgrade && apk add --no-cache \
+    dumb-init \
+    curl \
+    && rm -rf /var/cache/apk/*
+
+# Create app directory
+WORKDIR /usr/src/app
+
+# Add non-root user
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S api -u 1001
+
+# Copy built application
+COPY --from=base --chown=api:nodejs /usr/src/app/node_modules ./node_modules
+COPY --from=base --chown=api:nodejs /usr/src/app/apps/api/dist ./apps/api/dist
+COPY --from=base --chown=api:nodejs /usr/src/app/apps/api/package*.json ./apps/api/
+COPY --from=base --chown=api:nodejs /usr/src/app/package*.json ./
+
+# Set security headers and limits
+ENV NODE_ENV=production \
+    NODE_OPTIONS="--max-old-space-size=1024" \
+    PORT=3001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:$PORT/health || exit 1
+
+# Switch to non-root user
+USER api
+
+# Expose port
+EXPOSE 3001
+
+# Start application
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "apps/api/dist/index.js"]

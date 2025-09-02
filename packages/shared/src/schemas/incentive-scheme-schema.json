@@ -1,0 +1,1075 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://apent.com/schemas/incentive-scheme-v1.0.0.json",
+  "title": "APEnt Incentive Scheme Definition",
+  "description": "Comprehensive schema for defining incentive schemes with referral programs, clawback rules, and risk scoring mechanisms",
+  "type": "object",
+  "required": [
+    "schemeNumber",
+    "name",
+    "type",
+    "status",
+    "validFrom",
+    "currency",
+    "target",
+    "criteria",
+    "calculations",
+    "limits",
+    "riskParameters",
+    "payoutSchedule"
+  ],
+  "properties": {
+    "schemeNumber": {
+      "type": "string",
+      "pattern": "^SCH[0-9]{4}[0-9]{6}$",
+      "description": "Unique scheme identifier (e.g., SCH20250000001)",
+      "examples": ["SCH20250000001", "SCH20250000042"]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 255,
+      "description": "Human-readable name for the incentive scheme",
+      "examples": ["Q4 2025 Sales Referral Program", "Customer Acquisition Bonus"]
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000,
+      "description": "Detailed description of the incentive scheme objectives and rules"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "sales_commission",
+        "referral_bonus",
+        "target_bonus", 
+        "profit_sharing",
+        "performance_bonus",
+        "retention_bonus",
+        "acquisition_bonus"
+      ],
+      "description": "Type of incentive scheme"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "active", "paused", "expired", "terminated"],
+      "description": "Current status of the incentive scheme"
+    },
+    "validFrom": {
+      "type": "string",
+      "format": "date",
+      "description": "Start date when the scheme becomes effective"
+    },
+    "validTo": {
+      "type": ["string", "null"],
+      "format": "date",
+      "description": "End date when the scheme expires (null for indefinite)"
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 currency code",
+      "examples": ["USD", "INR", "EUR"]
+    },
+    "target": {
+      "type": "object",
+      "required": ["targetType"],
+      "properties": {
+        "targetType": {
+          "type": "string",
+          "enum": ["individual", "team", "department", "role", "geography", "all"],
+          "description": "Scope of who can participate in the incentive scheme"
+        },
+        "targetIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Specific IDs of employees/teams/departments if targetType is not 'all'"
+        },
+        "eligibilityCriteria": {
+          "type": "object",
+          "properties": {
+            "minimumTenure": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Minimum tenure in months required to be eligible"
+            },
+            "performanceRating": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5,
+              "description": "Minimum performance rating required (0-5 scale)"
+            },
+            "roleGrades": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Eligible job grades/levels"
+            },
+            "departments": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Eligible departments"
+            },
+            "geographies": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Eligible geographical regions"
+            },
+            "customCriteria": {
+              "type": "object",
+              "description": "Additional custom eligibility criteria"
+            }
+          }
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Specific IDs to exclude from the scheme"
+        }
+      }
+    },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "operator", "value"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for this criteria"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "order_value",
+              "order_count", 
+              "product_category",
+              "customer_type",
+              "time_period",
+              "referral_source",
+              "customer_lifetime_value",
+              "conversion_rate",
+              "custom"
+            ],
+            "description": "Type of criteria to evaluate"
+          },
+          "operator": {
+            "type": "string",
+            "enum": ["equals", "greater_than", "less_than", "between", "in", "not_in", "contains"],
+            "description": "Comparison operator for the criteria"
+          },
+          "value": {
+            "description": "Value(s) to compare against - type varies based on operator"
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Weight of this criteria in overall calculation (0-1)"
+          },
+          "logicalOperator": {
+            "type": "string",
+            "enum": ["AND", "OR"],
+            "description": "Logical operator to combine with next criteria"
+          },
+          "description": {
+            "type": "string",
+            "description": "Human-readable description of this criteria"
+          }
+        }
+      }
+    },
+    "calculations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "calculationType"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for this calculation"
+          },
+          "calculationType": {
+            "type": "string",
+            "enum": ["percentage", "fixed_amount", "tiered", "formula", "points", "referral_cascade"],
+            "description": "Method of calculating incentive amount"
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Base value for percentage or fixed amount calculations"
+          },
+          "formula": {
+            "type": "string",
+            "description": "Custom formula for complex calculations (JavaScript-like syntax)"
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["from", "rate", "type"],
+              "properties": {
+                "from": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Starting value for this tier"
+                },
+                "to": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "description": "Ending value for this tier (null for unlimited)"
+                },
+                "rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Rate/amount for this tier"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["percentage", "fixed_amount"],
+                  "description": "Whether rate is a percentage or fixed amount"
+                },
+                "description": {
+                  "type": "string",
+                  "description": "Description of this tier"
+                }
+              }
+            }
+          },
+          "pointsMultiplier": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Multiplier to convert points to monetary value"
+          },
+          "maxAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Maximum amount for this calculation"
+          },
+          "minAmount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum amount for this calculation"
+          },
+          "roundingRule": {
+            "type": "string",
+            "enum": ["up", "down", "nearest"],
+            "description": "How to round calculated amounts"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "Currency for this calculation (defaults to scheme currency)"
+          },
+          "referralLevels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["level", "percentage"],
+              "properties": {
+                "level": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "description": "Referral level (1=direct, 2=second level, etc.)"
+                },
+                "percentage": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "Percentage of original incentive for this level"
+                },
+                "maxDepth": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Maximum depth this level can go"
+                }
+              }
+            },
+            "description": "Multi-level referral cascade configuration"
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "maxPerTransaction": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum incentive amount per single transaction"
+        },
+        "maxPerPeriod": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum incentive amount per period"
+        },
+        "periodType": {
+          "type": "string",
+          "enum": ["daily", "weekly", "monthly", "quarterly", "yearly"],
+          "description": "Type of period for maxPerPeriod limit"
+        },
+        "maxPerEmployee": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum incentive amount per employee per period"
+        },
+        "budgetLimit": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Total budget limit for the entire scheme"
+        },
+        "overridableByManager": {
+          "type": "boolean",
+          "description": "Whether managers can override these limits"
+        },
+        "velocityLimits": {
+          "type": "object",
+          "properties": {
+            "maxTransactionsPerHour": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum transactions per hour per user"
+            },
+            "maxTransactionsPerDay": {
+              "type": "integer", 
+              "minimum": 1,
+              "description": "Maximum transactions per day per user"
+            },
+            "cooldownPeriodMinutes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Minimum time between similar transactions"
+            }
+          }
+        }
+      }
+    },
+    "approvalRules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "triggerCondition", "approverLevel", "isRequired"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for this approval rule"
+          },
+          "triggerCondition": {
+            "type": "string",
+            "enum": [
+              "amount_threshold",
+              "anomaly_detected", 
+              "risk_score_high",
+              "risk_score_critical",
+              "fraud_pattern_detected",
+              "velocity_exceeded",
+              "always"
+            ],
+            "description": "Condition that triggers this approval requirement"
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Threshold value for amount-based triggers"
+          },
+          "approverLevel": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Level of approver required (1=supervisor, 5=C-level)"
+          },
+          "approverRole": {
+            "type": "string",
+            "description": "Specific role required for approval"
+          },
+          "approverId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Specific user ID required for approval"
+          },
+          "autoApprove": {
+            "type": "boolean",
+            "description": "Whether this can be auto-approved under certain conditions"
+          },
+          "escalationDays": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Days before escalating to next approval level"
+          },
+          "isRequired": {
+            "type": "boolean",
+            "description": "Whether this approval is mandatory"
+          },
+          "concurrentApprovers": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Number of approvers required for consensus"
+          }
+        }
+      }
+    },
+    "riskParameters": {
+      "type": "object",
+      "required": ["selfReferralDetection", "anomalyThresholds", "monitoringPeriod", "riskScoringWeights"],
+      "properties": {
+        "selfReferralDetection": {
+          "type": "object",
+          "required": ["enabled", "threshold"],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether self-referral detection is enabled"
+            },
+            "checkAddressMatch": {
+              "type": "boolean",
+              "description": "Check for matching addresses between referrer and referee"
+            },
+            "checkPhoneMatch": {
+              "type": "boolean",
+              "description": "Check for matching phone numbers"
+            },
+            "checkBankMatch": {
+              "type": "boolean", 
+              "description": "Check for matching bank account details"
+            },
+            "checkDeviceMatch": {
+              "type": "boolean",
+              "description": "Check for matching device fingerprints"
+            },
+            "familyNameMatching": {
+              "type": "boolean",
+              "description": "Check for family name patterns"
+            },
+            "suspiciousPatternDetection": {
+              "type": "boolean",
+              "description": "Enable ML-based suspicious pattern detection"
+            },
+            "threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Risk score threshold for flagging self-referrals"
+            },
+            "gracePeriod": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Days to allow for legitimate family referrals"
+            }
+          }
+        },
+        "anomalyThresholds": {
+          "type": "object",
+          "required": ["unusualVolumeMultiplier", "frequencyThreshold"],
+          "properties": {
+            "unusualVolumeMultiplier": {
+              "type": "number",
+              "minimum": 1,
+              "description": "Multiplier of user's average transaction volume to flag as anomaly"
+            },
+            "frequencyThreshold": {
+              "type": "number",
+              "minimum": 1,
+              "description": "Maximum transactions per hour before flagging"
+            },
+            "valueThreshold": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Absolute amount threshold for high-value flagging"
+            },
+            "patternDeviationThreshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Percentage deviation from normal patterns to flag"
+            },
+            "timingAnomalyWindow": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Time window in hours to detect timing anomalies"
+            }
+          }
+        },
+        "fraudPatterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "pattern", "weight"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique identifier for this fraud pattern"
+              },
+              "name": {
+                "type": "string",
+                "description": "Human-readable name for the pattern"
+              },
+              "description": {
+                "type": "string",
+                "description": "Detailed description of what this pattern detects"
+              },
+              "pattern": {
+                "type": "string",
+                "description": "Pattern definition (regex, SQL, or rule definition)"
+              },
+              "patternType": {
+                "type": "string",
+                "enum": ["regex", "sql", "javascript", "ml_model"],
+                "description": "Type of pattern definition"
+              },
+              "weight": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Weight of this pattern in overall risk scoring"
+              },
+              "isActive": {
+                "type": "boolean",
+                "description": "Whether this pattern is currently active"
+              },
+              "severity": {
+                "type": "string",
+                "enum": ["low", "medium", "high", "critical"],
+                "description": "Severity level when this pattern matches"
+              }
+            }
+          }
+        },
+        "monitoringPeriod": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of days to monitor for risk patterns"
+        },
+        "riskScoringWeights": {
+          "type": "object",
+          "required": ["transactionAmount", "frequency", "timePattern"],
+          "properties": {
+            "transactionAmount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for transaction amount in risk scoring"
+            },
+            "frequency": {
+              "type": "number", 
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for transaction frequency in risk scoring"
+            },
+            "timePattern": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for time pattern analysis in risk scoring"
+            },
+            "geolocation": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for geographical pattern analysis"
+            },
+            "deviceFingerprint": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for device fingerprinting in risk scoring"
+            },
+            "relationshipScore": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for relationship analysis in risk scoring"
+            },
+            "historicalBehavior": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Weight for historical behavior patterns"
+            }
+          }
+        },
+        "riskThresholds": {
+          "type": "object",
+          "properties": {
+            "lowRisk": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Upper threshold for low risk classification"
+            },
+            "mediumRisk": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Upper threshold for medium risk classification"
+            },
+            "highRisk": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Upper threshold for high risk classification"
+            }
+          }
+        }
+      }
+    },
+    "payoutSchedule": {
+      "type": "object",
+      "required": ["frequency", "batchProcessing", "approvalRequired"],
+      "properties": {
+        "frequency": {
+          "type": "string",
+          "enum": ["immediate", "daily", "weekly", "monthly", "quarterly", "on_achievement"],
+          "description": "How often payouts are processed"
+        },
+        "dayOfWeek": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "description": "Day of week for weekly payouts (0=Sunday, 6=Saturday)"
+        },
+        "dayOfMonth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31,
+          "description": "Day of month for monthly/quarterly payouts"
+        },
+        "cutoffDays": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Days before payout date to stop including new transactions"
+        },
+        "minimumAmount": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Minimum amount required to trigger payout"
+        },
+        "batchProcessing": {
+          "type": "boolean",
+          "description": "Whether to process payouts in batches"
+        },
+        "approvalRequired": {
+          "type": "boolean", 
+          "description": "Whether payouts require manual approval"
+        },
+        "processingDelay": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Days to delay processing after calculation"
+        }
+      }
+    },
+    "clawbackRules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "triggerEvent", "clawbackPercentage", "maximumAge"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for this clawback rule"
+          },
+          "triggerEvent": {
+            "type": "string",
+            "enum": [
+              "order_cancellation",
+              "refund_issued", 
+              "chargeback_received",
+              "fraud_detected",
+              "error_correction",
+              "customer_termination",
+              "policy_violation",
+              "quality_issue"
+            ],
+            "description": "Event that triggers clawback"
+          },
+          "clawbackPercentage": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percentage of incentive to claw back"
+          },
+          "maximumAge": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Maximum age in days for clawback eligibility"
+          },
+          "autoClawback": {
+            "type": "boolean",
+            "description": "Whether clawback is automatic or requires manual trigger"
+          },
+          "approvalRequired": {
+            "type": "boolean",
+            "description": "Whether clawback requires approval before execution"
+          },
+          "gracePeriod": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Grace period in days before clawback takes effect"
+          },
+          "notificationRequired": {
+            "type": "boolean",
+            "description": "Whether to notify the affected employee"
+          },
+          "appealPeriod": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Days allowed for employee to appeal the clawback"
+          },
+          "proRatedClawback": {
+            "type": "boolean",
+            "description": "Whether to prorate clawback based on elapsed time"
+          }
+        }
+      }
+    },
+    "referralConfiguration": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether referral functionality is enabled for this scheme"
+        },
+        "maxReferralDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Maximum levels deep for referral chain"
+        },
+        "referralCodeRequired": {
+          "type": "boolean",
+          "description": "Whether customers need to use a referral code"
+        },
+        "referralCodeFormat": {
+          "type": "string",
+          "description": "Pattern for generating referral codes"
+        },
+        "selfReferralPrevention": {
+          "type": "object",
+          "properties": {
+            "blockSameEmail": {
+              "type": "boolean"
+            },
+            "blockSamePhone": {
+              "type": "boolean"
+            },
+            "blockSameAddress": {
+              "type": "boolean"
+            },
+            "blockSameDevice": {
+              "type": "boolean"
+            },
+            "blockSamePaymentMethod": {
+              "type": "boolean"
+            }
+          }
+        },
+        "referralTracking": {
+          "type": "object",
+          "properties": {
+            "trackingCookieDays": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Days to keep referral tracking cookies"
+            },
+            "attributionWindow": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Days to attribute conversions to referral"
+            },
+            "requireFirstPurchase": {
+              "type": "boolean",
+              "description": "Whether incentive only triggers on first purchase"
+            }
+          }
+        }
+      }
+    },
+    "complianceSettings": {
+      "type": "object",
+      "properties": {
+        "taxReporting": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether to generate tax reporting documents"
+            },
+            "taxCategory": {
+              "type": "string",
+              "description": "Tax category for incentive payments"
+            },
+            "withholdingRate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "Tax withholding percentage"
+            }
+          }
+        },
+        "auditTrail": {
+          "type": "object",
+          "properties": {
+            "detailedLogging": {
+              "type": "boolean",
+              "description": "Whether to maintain detailed audit logs"
+            },
+            "retentionPeriod": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Days to retain audit logs"
+            }
+          }
+        },
+        "dataPrivacy": {
+          "type": "object",
+          "properties": {
+            "anonymizeAfterDays": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Days after which to anonymize personal data"
+            },
+            "consentRequired": {
+              "type": "boolean",
+              "description": "Whether explicit consent is required"
+            }
+          }
+        }
+      }
+    },
+    "notificationSettings": {
+      "type": "object",
+      "properties": {
+        "recipientEmails": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "email"
+          },
+          "description": "Email addresses to receive scheme notifications"
+        },
+        "notificationEvents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "scheme_activated",
+              "scheme_deactivated", 
+              "high_risk_detected",
+              "fraud_suspected",
+              "budget_threshold_reached",
+              "anomaly_detected",
+              "clawback_triggered"
+            ]
+          }
+        },
+        "webhookEndpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "secret": {
+                "type": "string",
+                "description": "Secret key for webhook authentication"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Tags for categorizing and filtering schemes"
+    },
+    "isActive": {
+      "type": "boolean",
+      "description": "Whether the scheme is currently active"
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Additional custom metadata for the scheme"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Version number of this scheme definition",
+      "examples": ["1.0.0", "2.1.3"]
+    },
+    "createdBy": {
+      "type": "string",
+      "format": "uuid",
+      "description": "User ID who created this scheme"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when scheme was created"
+    },
+    "updatedBy": {
+      "type": "string", 
+      "format": "uuid",
+      "description": "User ID who last updated this scheme"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when scheme was last updated"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "schemeNumber": "SCH20250000001",
+      "name": "Q4 2025 Customer Referral Program",
+      "description": "Comprehensive referral program with multi-level incentives and fraud detection",
+      "type": "referral_bonus",
+      "status": "active",
+      "validFrom": "2025-01-01",
+      "validTo": "2025-12-31",
+      "currency": "USD",
+      "target": {
+        "targetType": "all",
+        "eligibilityCriteria": {
+          "minimumTenure": 3,
+          "performanceRating": 3.0
+        }
+      },
+      "criteria": [
+        {
+          "id": "new_customer_referral",
+          "type": "referral_source",
+          "operator": "equals",
+          "value": "employee_referral",
+          "weight": 1.0,
+          "description": "Customer must be referred by employee"
+        },
+        {
+          "id": "minimum_order_value",
+          "type": "order_value",
+          "operator": "greater_than",
+          "value": 100,
+          "weight": 0.5,
+          "description": "First order must be at least $100"
+        }
+      ],
+      "calculations": [
+        {
+          "id": "referral_bonus",
+          "calculationType": "referral_cascade",
+          "referralLevels": [
+            {
+              "level": 1,
+              "percentage": 100,
+              "maxDepth": 1
+            },
+            {
+              "level": 2,
+              "percentage": 25,
+              "maxDepth": 1
+            }
+          ],
+          "value": 50,
+          "maxAmount": 500,
+          "minAmount": 25
+        }
+      ],
+      "limits": {
+        "maxPerEmployee": 2000,
+        "periodType": "monthly",
+        "velocityLimits": {
+          "maxTransactionsPerDay": 10,
+          "cooldownPeriodMinutes": 30
+        }
+      },
+      "riskParameters": {
+        "selfReferralDetection": {
+          "enabled": true,
+          "checkAddressMatch": true,
+          "checkPhoneMatch": true,
+          "checkBankMatch": false,
+          "threshold": 75
+        },
+        "anomalyThresholds": {
+          "unusualVolumeMultiplier": 3,
+          "frequencyThreshold": 5,
+          "valueThreshold": 1000
+        },
+        "fraudPatterns": [
+          {
+            "id": "suspicious_timing",
+            "name": "Suspicious Timing Pattern",
+            "pattern": "rapid_sequential_referrals",
+            "weight": 30,
+            "isActive": true,
+            "severity": "high"
+          }
+        ],
+        "monitoringPeriod": 30,
+        "riskScoringWeights": {
+          "transactionAmount": 0.3,
+          "frequency": 0.4,
+          "timePattern": 0.3
+        }
+      },
+      "payoutSchedule": {
+        "frequency": "monthly",
+        "dayOfMonth": 15,
+        "cutoffDays": 5,
+        "minimumAmount": 25,
+        "batchProcessing": true,
+        "approvalRequired": true
+      },
+      "clawbackRules": [
+        {
+          "id": "refund_clawback",
+          "triggerEvent": "refund_issued",
+          "clawbackPercentage": 100,
+          "maximumAge": 90,
+          "autoClawback": false,
+          "approvalRequired": true,
+          "gracePeriod": 7
+        }
+      ],
+      "referralConfiguration": {
+        "enabled": true,
+        "maxReferralDepth": 2,
+        "referralCodeRequired": true,
+        "selfReferralPrevention": {
+          "blockSameEmail": true,
+          "blockSamePhone": true,
+          "blockSameAddress": true,
+          "blockSameDevice": true
+        }
+      },
+      "tags": ["referral", "q4-2025", "customer-acquisition"],
+      "isActive": true,
+      "version": "1.0.0"
+    }
+  ]
+}

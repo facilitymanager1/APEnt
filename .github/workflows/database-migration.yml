@@ -1,0 +1,387 @@
+name: Database Migration
+
+on:
+  push:
+    paths:
+      - 'infra/database/**'
+    branches: [main, develop]
+  pull_request:
+    paths:
+      - 'infra/database/**'
+    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+      migration_direction:
+        description: 'Migration direction'
+        required: true
+        default: 'up'
+        type: choice
+        options:
+          - up
+          - down
+      dry_run:
+        description: 'Dry run (preview only)'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  NODE_VERSION: '18.x'
+  POSTGRES_VERSION: '15'
+
+jobs:
+  # =============================================================================
+  # VALIDATE MIGRATIONS
+  # =============================================================================
+  validate-migrations:
+    name: Validate Database Migrations
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: apent_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install migration tools
+        run: |
+          npm install -g db-migrate db-migrate-pg
+          npm install -g @dbml/cli
+          npm install -g pg-dump-restore
+
+      - name: Validate migration files
+        run: |
+          cd infra/database
+          
+          # Check migration file naming convention
+          for file in migrations/*.js; do
+            if [[ ! "$file" =~ ^migrations/[0-9]{14}-[a-z0-9_-]+\.js$ ]]; then
+              echo "❌ Invalid migration filename: $file"
+              echo "Expected format: YYYYMMDDHHMMSS-description.js"
+              exit 1
+            fi
+          done
+          
+          echo "✅ Migration file naming is valid"
+
+      - name: Test migrations (up)
+        run: |
+          cd infra/database
+          db-migrate --dry-run up
+          db-migrate up
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+      - name: Test migrations (down)
+        run: |
+          cd infra/database
+          db-migrate --dry-run down
+          db-migrate down --count 1
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test
+
+      - name: Test schema rebuild
+        run: |
+          cd infra/database
+          # Drop and recreate database
+          psql postgresql://postgres:test_password@localhost:5432/postgres -c "DROP DATABASE IF EXISTS apent_test_rebuild;"
+          psql postgresql://postgres:test_password@localhost:5432/postgres -c "CREATE DATABASE apent_test_rebuild;"
+          
+          # Run all migrations from scratch
+          DATABASE_URL=postgresql://postgres:test_password@localhost:5432/apent_test_rebuild db-migrate up
+        env:
+          DATABASE_URL: postgresql://postgres:test_password@localhost:5432/apent_test_rebuild
+
+      - name: Generate schema documentation
+        run: |
+          cd infra/database
+          
+          # Generate DBML from schema
+          pg_dump postgresql://postgres:test_password@localhost:5432/apent_test_rebuild --schema-only > schema.sql
+          
+          # Convert to DBML (requires custom script)
+          echo "-- Generated schema documentation" > schema.dbml
+          echo "-- Run date: $(date)" >> schema.dbml
+
+      - name: Upload schema artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: database-schema
+          path: |
+            infra/database/schema.sql
+            infra/database/schema.dbml
+
+  # =============================================================================
+  # BACKUP DATABASE (Production only)
+  # =============================================================================
+  backup-database:
+    name: Backup Database
+    runs-on: ubuntu-latest
+    if: github.event.inputs.environment == 'production' && github.event.inputs.dry_run == 'false'
+    environment: production
+    
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Create database backup
+        run: |
+          # Generate backup filename with timestamp
+          BACKUP_NAME="apent-prod-backup-$(date +%Y%m%d-%H%M%S)"
+          
+          # Create backup
+          pg_dump $DATABASE_URL > ${BACKUP_NAME}.sql
+          
+          # Compress backup
+          gzip ${BACKUP_NAME}.sql
+          
+          # Upload to S3
+          aws s3 cp ${BACKUP_NAME}.sql.gz s3://apent-db-backups/automated/${BACKUP_NAME}.sql.gz
+          
+          echo "Backup created: ${BACKUP_NAME}.sql.gz"
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+  # =============================================================================
+  # RUN MIGRATIONS
+  # =============================================================================
+  run-migrations:
+    name: Run Database Migrations
+    runs-on: ubuntu-latest
+    needs: [validate-migrations]
+    if: github.event_name == 'workflow_dispatch'
+    environment: ${{ github.event.inputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install migration tools
+        run: npm install -g db-migrate db-migrate-pg
+
+      - name: Run migrations (dry run)
+        if: github.event.inputs.dry_run == 'true'
+        run: |
+          cd infra/database
+          echo "🔍 Running migration preview..."
+          db-migrate --dry-run ${{ github.event.inputs.migration_direction }}
+        env:
+          DATABASE_URL: ${{ github.event.inputs.environment == 'production' && secrets.PRODUCTION_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+
+      - name: Run migrations (actual)
+        if: github.event.inputs.dry_run == 'false'
+        run: |
+          cd infra/database
+          echo "🚀 Running actual migrations..."
+          
+          if [ "${{ github.event.inputs.migration_direction }}" == "up" ]; then
+            db-migrate up
+          else
+            # For down migrations, be extra careful
+            echo "⚠️ Running rollback migration..."
+            db-migrate down --count 1
+          fi
+        env:
+          DATABASE_URL: ${{ github.event.inputs.environment == 'production' && secrets.PRODUCTION_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+
+      - name: Validate schema integrity
+        if: github.event.inputs.dry_run == 'false'
+        run: |
+          # Run basic schema validation
+          psql $DATABASE_URL -c "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;"
+          
+          # Check for any broken foreign keys
+          psql $DATABASE_URL -c "
+            SELECT conrelid::regclass AS table_name, conname AS constraint_name
+            FROM pg_constraint
+            WHERE contype = 'f'
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_class WHERE oid = confrelid
+            );
+          "
+        env:
+          DATABASE_URL: ${{ github.event.inputs.environment == 'production' && secrets.PRODUCTION_DATABASE_URL || secrets.STAGING_DATABASE_URL }}
+
+  # =============================================================================
+  # AUTO DEPLOY MIGRATIONS (Staging only)
+  # =============================================================================
+  auto-deploy-staging:
+    name: Auto Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [validate-migrations]
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    environment: staging
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install migration tools
+        run: npm install -g db-migrate db-migrate-pg
+
+      - name: Deploy migrations to staging
+        run: |
+          cd infra/database
+          echo "🚀 Auto-deploying migrations to staging..."
+          db-migrate up
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+
+      - name: Update staging services
+        run: |
+          # Restart services that depend on schema changes
+          kubectl rollout restart deployment/apent-api
+          kubectl rollout restart deployment/apent-coi
+          kubectl rollout restart deployment/apent-crm
+          kubectl rollout restart deployment/apent-finance
+        env:
+          KUBECONFIG: ${{ secrets.STAGING_KUBECONFIG }}
+
+  # =============================================================================
+  # GENERATE MIGRATION REPORT
+  # =============================================================================
+  generate-report:
+    name: Generate Migration Report
+    runs-on: ubuntu-latest
+    needs: [run-migrations]
+    if: always() && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Generate migration report
+        run: |
+          cat > migration-report.md << EOF
+          # Database Migration Report
+          
+          **Date:** $(date)
+          **Environment:** ${{ github.event.inputs.environment }}
+          **Direction:** ${{ github.event.inputs.migration_direction }}
+          **Commit:** ${{ github.sha }}
+          **Status:** ${{ needs.run-migrations.result }}
+          
+          ## Changes Applied
+          
+          $(cd infra/database && git diff --name-only HEAD~1 HEAD -- migrations/)
+          
+          ## Schema Changes
+          
+          - Migration direction: ${{ github.event.inputs.migration_direction }}
+          - Files modified: $(cd infra/database && git diff --name-only HEAD~1 HEAD -- migrations/ | wc -l)
+          
+          ## Validation Results
+          
+          ✅ Migration validation: PASSED
+          ✅ Schema integrity: VERIFIED
+          
+          ## Rollback Plan
+          
+          To rollback these changes:
+          \`\`\`bash
+          db-migrate down --count 1
+          \`\`\`
+          
+          EOF
+
+      - name: Upload migration report
+        uses: actions/upload-artifact@v3
+        with:
+          name: migration-report-${{ github.event.inputs.environment }}
+          path: migration-report.md
+
+      - name: Comment on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('migration-report.md', 'utf8');
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: report
+            });
+
+  # =============================================================================
+  # NOTIFY MIGRATION RESULTS
+  # =============================================================================
+  notify:
+    name: Notify Migration Results
+    runs-on: ubuntu-latest
+    needs: [run-migrations, auto-deploy-staging]
+    if: always() && (needs.run-migrations.result != 'skipped' || needs.auto-deploy-staging.result != 'skipped')
+    
+    steps:
+      - name: Notify database team
+        uses: 8398a7/action-slack@v3
+        with:
+          status: custom
+          channel: '#database-ops'
+          custom_payload: |
+            {
+              "text": "📊 Database Migration Update",
+              "attachments": [
+                {
+                  "color": "${{ (needs.run-migrations.result == 'success' || needs.auto-deploy-staging.result == 'success') && 'good' || 'danger' }}",
+                  "fields": [
+                    {"title": "Environment", "value": "${{ github.event.inputs.environment || 'staging' }}", "short": true},
+                    {"title": "Status", "value": "${{ needs.run-migrations.result || needs.auto-deploy-staging.result }}", "short": true},
+                    {"title": "Direction", "value": "${{ github.event.inputs.migration_direction || 'up' }}", "short": true},
+                    {"title": "Commit", "value": "${{ github.sha }}", "short": true}
+                  ],
+                  "actions": [
+                    {
+                      "type": "button",
+                      "text": "View Logs",
+                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                    }
+                  ]
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

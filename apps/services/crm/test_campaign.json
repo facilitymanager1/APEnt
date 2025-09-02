@@ -1,0 +1,40 @@
+{
+  "name": "Summer Sale Campaign",
+  "description": "Promotional campaign for summer products",
+  "audience": {
+    "segmentIds": ["55517e93-0186-4ebd-b75d-67b44bf532fa"],
+    "totalCustomers": 50,
+    "includeFilters": {
+      "customerTypes": ["retail", "wholesale"]
+    }
+  },
+  "schedule": {
+    "startDate": "2025-08-10T10:00:00.000Z",
+    "endDate": "2025-08-25T18:00:00.000Z",
+    "timezone": "Asia/Kolkata",
+    "sendHours": {
+      "start": 10,
+      "end": 17
+    },
+    "sendDays": [1, 2, 3, 4, 5]
+  },
+  "dripSteps": [
+    {
+      "id": "step-1",
+      "stepNumber": 1,
+      "name": "Sale Announcement",
+      "timing": "immediate",
+      "channel": "whatsapp",
+      "messageType": "text",
+      "content": {
+        "body": "🌞 Summer Sale Alert! Get up to 50% off on all products. Limited time offer!"
+      },
+      "isActive": true
+    }
+  ],
+  "trackingConfig": {
+    "trackOpens": true,
+    "trackClicks": true,
+    "trackRedemptions": true
+  }
+}

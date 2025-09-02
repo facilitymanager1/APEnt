@@ -1,0 +1,36 @@
+name: SEO & Social Tag Compliance
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  seo-social-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm ci
+      - name: Build static site (if applicable)
+        run: |
+          if [ -f package.json ] && grep -q 'build' package.json; then npm run build; fi
+      - name: Static SEO/Social Tag Check (all HTML)
+        run: |
+          if [ -d dist ]; then node scripts/seoTagCheckAll.js dist; fi
+          if [ -d out ]; then node scripts/seoTagCheckAll.js out; fi
+      - name: Install Playwright
+        run: npx playwright install --with-deps
+      - name: Start server (background)
+        run: |
+          npm run start &
+          sleep 10
+      - name: Playwright E2E SEO/Social Tag Test
+        env:
+          E2E_SEO_URL: http://localhost:3000
+        run: npx playwright test tests/playwright/seo-social.spec.ts
